@@ -53,3 +53,18 @@ def test_options_step_description_shows_the_effective_band():
         assert "{effective_band}" in description, (
             f"{name}: options init description lacks {{effective_band}}"
         )
+
+
+ISSUE_KEYS = ["emaldo_price_feed_stale", "no_price_data"]
+
+
+def test_every_file_has_the_price_feed_issue_keys():
+    for name in FILES:
+        doc = _load(name)
+        issues = doc["issues"]
+        for key in ISSUE_KEYS:
+            assert key in issues, f"{name}: missing issue key {key}"
+            assert issues[key]["title"].strip(), f"{name}: empty title for {key}"
+            assert issues[key]["description"].strip(), (
+                f"{name}: empty description for {key}"
+            )

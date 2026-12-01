@@ -180,6 +180,14 @@
     "monetary_defaults_unreviewed": {
       "title": "Rahaasetukset vaativat tarkistuksen",
       "description": "Nämä asetukset sisältävät yhä alkuperäiset euro-oletukset, jotka eivät sovi valuuttaan {currency}: {fields}. Tarkista ne integraation asetuksista."
+    },
+    "emaldo_price_feed_stale": {
+      "title": "Emaldon hintasyöte näyttää vanhentuneelta",
+      "description": "Emaldon aikataulukaavio ilmoittaa jakson alkavan {start_date} ja sisältävän tänään {today_slots}/{expected} aikaväliä, joten optimoija voi suunnitella vanhoilla hinnoilla. Jos tämä jatkuu, aseta Hintalähteeksi 'sensor' ja osoita se Nordpool-integraatioon."
+    },
+    "no_price_data": {
+      "title": "Hintatietoja ei saatavilla",
+      "description": "Optimoija ei voi suunnitella, koska määritetystä lähteestä ({source}) ei saatu hintoja. Tarkista, että hinta-anturi on olemassa ja raportoi tietoja, tai vaihda Hintalähteeksi toimiva Nordpool-anturi."
     }
   },
   "entity": {

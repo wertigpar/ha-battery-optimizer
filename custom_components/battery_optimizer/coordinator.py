@@ -459,6 +459,33 @@ def _config_snapshot(cfg) -> dict:
     return snap
 
 
+def emaldo_feed_staleness(
+    start_date: str | None,
+    today_slots: int,
+    expected_slots: int,
+    today: date,
+) -> str | None:
+    """Return why the Emaldo price feed looks stale, or None when it looks current.
+
+    The vendor exposes no price-publication timestamp, so the only honest signals
+    are the schedule window's own start date and how many of today's slots it
+    carries (issue #43).  A missing or unparseable ``start_date`` is NOT treated as
+    stale: older ha-emaldo builds do not expose it, and absence must not raise a
+    repair issue on a healthy install.
+    """
+    if today_slots < expected_slots:
+        return "short_window"
+    if not start_date:
+        return None
+    try:
+        window_start = date.fromisoformat(str(start_date)[:10])
+    except (TypeError, ValueError):
+        return None
+    if window_start != today:
+        return "window_not_current"
+    return None
+
+
 class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """Coordinator that runs the battery optimizer on schedule.
 
@@ -1204,6 +1231,39 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 today_slots.append(slot)
             elif slot_date == tomorrow_date:
                 tomorrow_slots.append(slot)
+
+        stale = emaldo_feed_staleness(
+            state.attributes.get("start_date"),
+            len(today_slots),
+            SLOTS_PER_DAY,
+            today_date,
+        )
+        if stale:
+            _LOGGER.warning(
+                "Emaldo price feed looks stale (%s): window start %s, %d/%d slots for today. "
+                "Switch Price data source to 'sensor' with a Nordpool integration if this "
+                "persists (issue #43).",
+                stale,
+                state.attributes.get("start_date"),
+                len(today_slots),
+                SLOTS_PER_DAY,
+            )
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                "emaldo_price_feed_stale",
+                is_fixable=False,
+                is_persistent=True,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="emaldo_price_feed_stale",
+                translation_placeholders={
+                    "start_date": str(state.attributes.get("start_date") or "unknown"),
+                    "today_slots": str(len(today_slots)),
+                    "expected": str(SLOTS_PER_DAY),
+                },
+            )
+        else:
+            ir.async_delete_issue(self.hass, DOMAIN, "emaldo_price_feed_stale")
 
         if len(today_slots) < SLOTS_PER_DAY:
             _LOGGER.warning(
@@ -2982,12 +3042,25 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     "initial_soc_pct": soc,
                 }
             )
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                "no_price_data",
+                is_fixable=False,
+                is_persistent=True,
+                severity=ir.IssueSeverity.ERROR,
+                translation_key="no_price_data",
+                translation_placeholders={
+                    "source": str(self.config.get(CONF_PRICE_SOURCE, PRICE_SOURCE_EMALDO)),
+                },
+            )
             return None
 
         _LOGGER.info(
             "Prices parsed: %d slots, range %.4f–%.4f €/kWh",
             len(prices_today), min(prices_today), max(prices_today),
         )
+        ir.async_delete_issue(self.hass, DOMAIN, "no_price_data")
 
         # Solar forecast scale — manual config or auto-tuned from the accuracy
         # sidecar (executor: sync file I/O). Applied inside _get_solcast_forecast.

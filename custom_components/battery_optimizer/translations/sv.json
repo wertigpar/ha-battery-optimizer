@@ -180,6 +180,14 @@
     "monetary_defaults_unreviewed": {
       "title": "Pengainställningar behöver granskas",
       "description": "Dessa inställningar har fortfarande de ursprungliga euro-standardvärdena, som inte passar {currency}: {fields}. Granska dem i integrationens alternativ."
+    },
+    "emaldo_price_feed_stale": {
+      "title": "Emaldos prisflöde verkar inaktuellt",
+      "description": "Emaldos schema visar ett fönster som börjar {start_date} med {today_slots} av {expected} intervall för idag, så optimeraren kan planera på gamla priser. Om detta kvarstår, sätt Prisdatakälla till 'sensor' och peka den mot en Nordpool-integration."
+    },
+    "no_price_data": {
+      "title": "Inga prisdata tillgängliga",
+      "description": "Optimeraren kan inte planera eftersom inga priser kunde läsas från den konfigurerade källan ({source}). Kontrollera att prissensorn finns och rapporterar data, eller byt Prisdatakälla till en fungerande Nordpool-sensor."
     }
   },
   "entity": {

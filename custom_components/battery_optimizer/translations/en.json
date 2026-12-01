@@ -182,6 +182,14 @@
     "monetary_defaults_unreviewed": {
       "title": "Money settings need review",
       "description": "These settings still hold the original euro defaults, which do not match {currency}: {fields}. Review them in the integration options."
+    },
+    "emaldo_price_feed_stale": {
+      "title": "Emaldo price feed looks stale",
+      "description": "The Emaldo schedule chart reports a window starting {start_date} with {today_slots} of {expected} slots for today, so the optimizer may be planning on old prices. If this persists, set Price data source to 'sensor' and point it at a Nordpool integration."
+    },
+    "no_price_data": {
+      "title": "No price data available",
+      "description": "The optimizer cannot plan because no prices could be read from the configured source ({source}). Check that the price sensor exists and reports data, or switch Price data source to a working Nordpool sensor."
     }
   },
   "entity": {

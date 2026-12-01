@@ -14,6 +14,15 @@ An unset value now contributes no default, and a set value is offered as
 `suggested_value`, so both fields render empty and still pre-fill when they hold a
 value. A blank value is no longer stored in the entry options.
 
+### Stale or missing price data now raises a repair issue (#43)
+
+The Emaldo price feed can decay and serve an old schedule window; previously that only
+produced a log line while the optimizer kept planning on whatever it could read. A window
+whose start date is not today, or that carries fewer than 96 of today's slots, now raises
+**Emaldo price feed looks stale** under Settings → Repairs, and a run that cannot read any
+prices raises **No price data available**. Both clear themselves when the feed is healthy
+again, and both point at switching Price data source to a Nordpool sensor.
+
 ## v0.3.32
 
 ### Added
