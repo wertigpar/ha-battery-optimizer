@@ -12,6 +12,16 @@ prices raises **No price data available**. Both clear themselves when the feed i
 again, and both point at switching Price data source to a Nordpool sensor. Switching to a
 sensor source also clears a lingering stale-feed issue, since that is the recommended remedy.
 
+### Fix: transient `unavailable` price-sensor blips no longer trigger false errors (#43)
+
+- **Ignore `unknown` / `unavailable` price-sensor transitions:** `_nordpool_state_change`
+  now skips `None`, `"unknown"`, and `"unavailable"` states instead of launching an
+  optimizer run on a ~150 ms sensor refresh blip, stopping the 15-minute
+  `Cannot optimize: no prices available` log errors.
+- **Avoid repair-issue race on recovery:** `no_price_data` is now raised before awaiting
+  the run snapshot, so a concurrent recovery run cannot have its `async_delete_issue`
+  overwritten after the `await`.
+
 ## v0.3.33
 
 ### Fix: the optional number fields disappeared from the options form
