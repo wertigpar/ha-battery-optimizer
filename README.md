@@ -553,6 +553,23 @@ cards by default. Two clean ways to surface them:
 
   ![Markdown card showing plan-cost attributes on a dashboard](images/markdown-card-attributes.png)
 
+### Price Feed Health (v0.3.34)
+
+When **Price data source** is `emaldo`, the optimizer reads prices from the Emaldo
+`schedule_chart` sensor. That feed can decay and serve an old schedule window. Since
+v0.3.34 this is surfaced under **Settings → Repairs** instead of only in the logs:
+
+- **Emaldo price feed looks stale** — the schedule window's start date is not today, or
+  it carries fewer than 96 of today's slots, so the optimizer may be planning on old
+  prices.
+- **No price data available** — a run could not read any prices from the configured
+  source.
+
+Both clear automatically once the feed is healthy again, and switching **Price data
+source** to `sensor` clears a lingering stale-feed issue as well. If the stale warning
+persists, point **Spot price sensor** at a Nordpool / Entso-E integration (see
+[Price Sensor Format](#price-sensor-format)).
+
 ### Idle Power Drain
 
 The battery unit draws constant power (default 0.1 kW = 100 W) regardless of mode.
