@@ -1179,6 +1179,10 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         if self.config.get(CONF_PRICE_SOURCE, PRICE_SOURCE_EMALDO) == PRICE_SOURCE_EMALDO:
             return self._parse_emaldo_price_data()
+        # The recommended remedy for a stale Emaldo feed is to switch to a sensor
+        # source; that stops _parse_emaldo_price_data running, so clear the
+        # persistent stale issue here or it would linger after the fix (#43).
+        ir.async_delete_issue(self.hass, DOMAIN, "emaldo_price_feed_stale")
         return self._parse_sensor_price_data()
 
     def _parse_emaldo_price_data(
