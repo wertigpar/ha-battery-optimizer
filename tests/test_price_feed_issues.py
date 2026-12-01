@@ -81,3 +81,71 @@ def test_stale_issue_cleared_on_sensor_source_path():
     assert "emaldo_price_feed_stale" in deleted, (
         "_parse_price_data must clear the stale issue on the sensor-source path"
     )
+
+
+def test_nordpool_state_change_ignores_unavailable_blip():
+    import types
+
+    created = []
+    coord = object.__new__(mod.BatteryOptimizerCoordinator)
+    coord.hass = types.SimpleNamespace(
+        async_create_task=lambda coro: (created.append(coro), coro.close())
+    )
+    coord._has_tomorrow_prices = lambda: False
+    coord.run_optimizer = lambda **kw: _noop_coro()
+    coord._async_check_locale_money = lambda: _noop_coro()
+
+    for bad in (None, types.SimpleNamespace(state="unavailable"), types.SimpleNamespace(state="unknown")):
+        event = types.SimpleNamespace(data={"new_state": bad})
+        coord._nordpool_state_change(event)
+    assert created == [], "unavailable/unknown sensor blips must not trigger run_optimizer"
+
+    good = types.SimpleNamespace(state="1.898")
+    coord._nordpool_state_change(types.SimpleNamespace(data={"new_state": good}))
+    assert len(created) == 2
+
+
+async def _noop_coro():
+    return None
+
+
+def test_no_price_data_issue_created_before_await_snapshot():
+    tree = ast.parse(SRC.read_text(encoding="utf-8"))
+    fn = next(
+        n
+        for n in ast.walk(tree)
+        if isinstance(n, ast.AsyncFunctionDef) and n.name == "run_optimizer"
+    )
+    issue_line = None
+    snapshot_line = None
+    for node in ast.walk(fn):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "async_create_issue"
+            and any(
+                isinstance(a, ast.Constant) and a.value == "no_price_data"
+                for a in node.args
+            )
+        ):
+            issue_line = node.lineno
+            # Find the enclosing `if prices_today is None:` block's snapshot await
+    for node in ast.walk(fn):
+        if (
+            isinstance(node, ast.If)
+            and isinstance(node.test, ast.Compare)
+            and isinstance(node.test.left, ast.Name)
+            and node.test.left.id == "prices_today"
+        ):
+            for sub in ast.walk(node):
+                if (
+                    isinstance(sub, ast.Call)
+                    and isinstance(sub.func, ast.Attribute)
+                    and sub.func.attr == "_capture_run_snapshot"
+                ):
+                    snapshot_line = sub.lineno
+    assert issue_line is not None and snapshot_line is not None
+    assert issue_line < snapshot_line, (
+        "async_create_issue('no_price_data') must run before await _capture_run_snapshot"
+    )
+

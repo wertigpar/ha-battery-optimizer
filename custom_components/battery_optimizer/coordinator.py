@@ -3038,14 +3038,6 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if prices_today is None:
             _LOGGER.error("Cannot optimize: no prices available")
-            await self._capture_run_snapshot(
-                {
-                    "state": "no_prices",
-                    "planned": False,
-                    "reason": reason,
-                    "initial_soc_pct": soc,
-                }
-            )
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
@@ -3057,6 +3049,14 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 translation_placeholders={
                     "source": str(self.config.get(CONF_PRICE_SOURCE, PRICE_SOURCE_EMALDO)),
                 },
+            )
+            await self._capture_run_snapshot(
+                {
+                    "state": "no_prices",
+                    "planned": False,
+                    "reason": reason,
+                    "initial_soc_pct": soc,
+                }
             )
             return None
 
@@ -5806,6 +5806,9 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _nordpool_state_change(self, event) -> None:
         """Nordpool sensor changed — check if tomorrow's prices are now available."""
+        new_state = event.data.get("new_state")
+        if new_state is None or new_state.state in ("unknown", "unavailable"):
+            return
         if self._has_tomorrow_prices():
             _LOGGER.info("Nordpool tomorrow prices detected — running optimizer")
         self.hass.async_create_task(
