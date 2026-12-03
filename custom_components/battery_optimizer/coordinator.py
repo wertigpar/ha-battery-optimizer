@@ -955,9 +955,15 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "battery_optimizer device info will have no parent",
             )
             return None
-        device = dev_reg.async_get_device_by_identifier(
-            (EMALDO_DOMAIN, self._emaldo_device_id), self._emaldo_entry_id
-        )
+        if hasattr(dev_reg, "async_get_device_by_identifier"):
+            device = dev_reg.async_get_device_by_identifier(
+                (EMALDO_DOMAIN, self._emaldo_device_id), self._emaldo_entry_id
+            )
+        else:
+            # HA Core < 2026.8 lacks async_get_device_by_identifier (issue #44).
+            device = dev_reg.async_get_device(
+                identifiers={(EMALDO_DOMAIN, self._emaldo_device_id)}
+            )
         if device is None:
             _LOGGER.warning(
                 "Emaldo device %s not yet in device registry; "
