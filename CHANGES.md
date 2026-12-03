@@ -1,5 +1,17 @@
 # Changes
 
+## v0.3.35
+
+### Fix: DeviceRegistry compatibility on Home Assistant Core < 2026.8 (#44)
+
+- `_resolve_emaldo_registry_device_id()` in `coordinator.py` called
+  `DeviceRegistry.async_get_device_by_identifier()`, which was introduced in Home
+  Assistant Core 2026.8. On older supported Core versions (e.g. 2026.7.4), this
+  raised `AttributeError` inside `device_info` and prevented all sensors, switches,
+  and buttons from initializing.
+- Added an `hasattr(dev_reg, "async_get_device_by_identifier")` check with a
+  fallback to `dev_reg.async_get_device(identifiers=...)` on HA Core `< 2026.8`.
+
 ## v0.3.34
 
 ### Stale or missing price data now raises a repair issue (#43)

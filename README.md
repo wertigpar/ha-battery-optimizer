@@ -80,7 +80,7 @@ A push that fails on every attempt is logged as a failure, not as success, and i
 
 | Requirement | Details |
 |---|---|
-| **Home Assistant** | 2024.1+ |
+| **Home Assistant** | 2025.3+ |
 | **Emaldo integration** | Must be installed and configured. The optimizer calls `emaldo.apply_bulk_schedule` to push the schedule. Battery SoC and balancing state are auto-discovered from the selected Emaldo entry. |
 | **Spot price sensor** | Required only when **Price data source** is set to `sensor`. A sensor with a `data` attribute containing 15-minute price entries (e.g. an Entso-E / Nordpool integration). See [Price Sensor Format](#price-sensor-format). When using `emaldo` (default), prices come from the Emaldo integration automatically. |
 | **PV forecast source** | Either an external PV forecast or the Emaldo unit's own forecast. The external option needs [Solcast PV Forecast](https://github.com/BJReplay/ha-solcast-solar) installed (`detailedForecast` attribute on the today/tomorrow sensors); the `emaldo` option needs nothing extra. See [PV Forecast Source](#pv-forecast-source). |
