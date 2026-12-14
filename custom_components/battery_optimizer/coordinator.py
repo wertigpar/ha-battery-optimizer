@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 import json
 import logging
 import math
@@ -2694,19 +2694,32 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         counters, diffs them against the previous snapshot (reset-safe via
         counter_delta_kwh), and prices the delta with the cached buy/sell
         vectors from the last optimizer run.
+
+        The tick at ``now`` closes the slot that started 15 minutes earlier,
+        so the record is indexed, priced and timestamped by that slot's
+        start. The 00:00 tick therefore books 23:45-24:00 to the previous
+        day, priced with the previous day's vectors (still cached until the
+        00:01 checkpoint run replaces them).
         """
         import_sensor = self._effective_grid_import_sensor()
         export_sensor = self._effective_grid_export_sensor()
         if not import_sensor or not export_sensor:
             return
-        # Reset the day boundary + re-seed snapshots on local midnight.
-        today = now.date()
-        if today != self._cost_day:
-            self._cost_day = today
-            self._cost_import_snap = None
-            self._cost_export_snap = None
+        # The slot this tick closes: the one that started 15 min ago. Step
+        # back in UTC: wall-clock arithmetic on an aware datetime lands on a
+        # non-existent time at the spring DST change and on the wrong 02:45
+        # at the autumn one.
+        slot_start = (
+            now.astimezone(timezone.utc) - timedelta(minutes=15)
+        ).astimezone(now.tzinfo)
+        # New local day: slot indices restart at 0, so forget the dedupe key.
+        # The counter snapshots are kept (counter_delta_kwh already handles a
+        # daily meter that resets at midnight), so the first slot of the day
+        # is recorded instead of being spent on re-seeding.
+        slot_day = slot_start.date()
+        if slot_day != self._cost_day:
+            self._cost_day = slot_day
             self._cost_slot_written = None
-            self._cost_prev_soc = None
 
         if self._cost_history is None:
             self._cost_history = await self.hass.async_add_executor_job(
@@ -2736,7 +2749,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if import_reset or export_reset:
             return
 
-        slot = local_slot_index(now)
+        slot = local_slot_index(slot_start)
         if slot == self._cost_slot_written:
             # Already recorded this 15-min slot (e.g. a duplicate tick or a
             # restart within the same slot). Never double-write — a second
@@ -2772,7 +2785,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cost = slot_cost(import_delta, export_delta, buy, sell)
         self._cost_history.append(
             {
-                "ts": now.isoformat(timespec="seconds"),
+                "ts": slot_start.isoformat(timespec="seconds"),
                 "slot": slot,
                 "buy": round(buy, 4),
                 "sell": round(sell, 4),
