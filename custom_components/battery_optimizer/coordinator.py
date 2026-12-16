@@ -736,6 +736,9 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._cost_buy_prices: list[float] | None = None
         self._cost_sell_prices: list[float] | None = None
         self._cost_day = dt_util.now().date()
+        # True while the last run stopped for lack of prices: the next valid
+        # price update then forces a run instead of waiting for a checkpoint.
+        self._price_data_missing = False
         self._cost_history_path = self.hass.config.path(
             "battery_optimizer_cost_history.json"
         )
@@ -3045,6 +3048,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             prices_today, prices_tomorrow = self._parse_price_data()
         except Exception:
             _LOGGER.exception("Failed to parse price data")
+            self._price_data_missing = True
             await self._capture_run_snapshot(
                 {
                     "state": "price_parse_error",
@@ -3057,6 +3061,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         if prices_today is None:
             _LOGGER.error("Cannot optimize: no prices available")
+            self._price_data_missing = True
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
@@ -3084,6 +3089,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             len(prices_today), min(prices_today), max(prices_today),
         )
         ir.async_delete_issue(self.hass, DOMAIN, "no_price_data")
+        self._price_data_missing = False
 
         # Solar forecast scale — manual config or auto-tuned from the accuracy
         # sidecar (executor: sync file I/O). Applied inside _get_solcast_forecast.
@@ -5832,11 +5838,14 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         new_state = event.data.get("new_state")
         if new_state is None or new_state.state in ("unknown", "unavailable"):
             return
-        if self._has_tomorrow_prices():
+        tomorrow = self._has_tomorrow_prices()
+        if tomorrow:
             _LOGGER.info("Nordpool tomorrow prices detected — running optimizer")
-        self.hass.async_create_task(
-            self.run_optimizer(reason="nordpool_update", force=True)
-        )
+        # Also replan at once when the last run had no prices to plan from.
+        if tomorrow or self._price_data_missing:
+            self.hass.async_create_task(
+                self.run_optimizer(reason="nordpool_update", force=True)
+            )
         self.hass.async_create_task(self._async_check_locale_money())
 
     # ── SoC Guard ─────────────────────────────────────────────────────

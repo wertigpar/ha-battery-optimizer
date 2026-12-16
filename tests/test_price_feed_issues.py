@@ -92,7 +92,9 @@ def test_nordpool_state_change_ignores_unavailable_blip():
         async_create_task=lambda coro: (created.append(coro), coro.close())
     )
     coord._has_tomorrow_prices = lambda: False
-    coord.run_optimizer = lambda **kw: _noop_coro()
+    coord._price_data_missing = False
+    runs = []
+    coord.run_optimizer = lambda **kw: (runs.append(kw), _noop_coro())[1]
     coord._async_check_locale_money = lambda: _noop_coro()
 
     for bad in (None, types.SimpleNamespace(state="unavailable"), types.SimpleNamespace(state="unknown")):
@@ -101,8 +103,25 @@ def test_nordpool_state_change_ignores_unavailable_blip():
     assert created == [], "unavailable/unknown sensor blips must not trigger run_optimizer"
 
     good = types.SimpleNamespace(state="1.898")
+    # A plain price tick without tomorrow's prices only re-checks the locale
+    # money defaults; it must not force a full optimizer run and push.
     coord._nordpool_state_change(types.SimpleNamespace(data={"new_state": good}))
-    assert len(created) == 2
+    assert len(created) == 1
+    assert runs == []
+
+    # Tomorrow's prices available: the forced run fires.
+    coord._has_tomorrow_prices = lambda: True
+    coord._nordpool_state_change(types.SimpleNamespace(data={"new_state": good}))
+    assert len(created) == 3
+    assert runs == [{"reason": "nordpool_update", "force": True}]
+
+    # The last run had no prices: the first valid update replans at once,
+    # even without tomorrow's prices.
+    coord._has_tomorrow_prices = lambda: False
+    coord._price_data_missing = True
+    coord._nordpool_state_change(types.SimpleNamespace(data={"new_state": good}))
+    assert len(created) == 5
+    assert len(runs) == 2
 
 
 async def _noop_coro():
