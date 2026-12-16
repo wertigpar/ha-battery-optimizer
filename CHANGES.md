@@ -1,5 +1,36 @@
 # Changes
 
+## v0.3.36
+
+### Fixes from merged pull requests (#45, #46, #47, #48, #49)
+
+- **Realized cost booked to the slot that just elapsed (#45).** The cost-capture tick at
+  :00/:15/:30/:45 indexed, priced and timestamped its delta with the slot that was
+  *starting* instead of the one that had just closed (10:15 booked 10:15–10:30 as slot 41
+  rather than 10:00–10:15 as slot 40), and the midnight re-seed discarded the 23:45–24:00
+  slot. The slot start is now derived in UTC (DST-correct on both transitions), and the
+  midnight tick keeps the counter snapshots and merely forgets the dedupe key.
+- **Do not await the subentry update/remove callbacks (#46).** `ConfigEntries.async_update_subentry`
+  and `async_remove_subentry` are synchronous callbacks returning `bool`; awaiting them
+  raised `TypeError` *after* the change had already been applied. The rule-retention sweep
+  logged every removal as a failure and kept its removal count at 0, and Pause/Resume
+  failed after writing the subentry. Neither is awaited now, and the duplicate optimizer
+  run they used to trigger is dropped — the entry update listener already re-runs it.
+- **Only force a replan on a price update when it can change the plan (#47).** A price
+  source state change unconditionally forced `run_optimizer(force=True)`, bypassing
+  `_should_reoptimize`: with an external spot sensor that meant a replan plus cloud push
+  every 15 minutes. The forced run is back under the tomorrow-prices condition, and a new
+  `_price_data_missing` flag makes the first valid price update after a run that found no
+  prices replan at once instead of waiting for the next interval.
+- **Weekday selector translations keyed by option value (#48).** The weekday
+  `SelectSelector` offers `monday`..`sunday`, but every translation file keyed
+  `selector.weekday.options` as `"0"`..`"6"`, so the frontend fell back to the raw value
+  and the chips showed `monday`, `tuesday`, … in every language. The keys now match the
+  option values.
+- **Test stubs repaired (#49).** `render_analysis()` requires a keyword-only `currency`
+  argument and the `test_optimizer_soc_guard` coordinator stub lacked fields added since
+  it was written; both test files pass again.
+
 ## v0.3.35
 
 ### Fix: DeviceRegistry compatibility on Home Assistant Core < 2026.8 (#44)
