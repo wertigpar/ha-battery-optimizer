@@ -1,4 +1,5 @@
 """Issue #42: every translation file must carry the new GGR keys."""
+import ast
 import json
 from pathlib import Path
 
@@ -6,6 +7,7 @@ BASE = (
     Path(__file__).resolve().parents[1]
     / "custom_components" / "battery_optimizer"
 )
+CONFIG_FLOW = BASE / "config_flow.py"
 
 FIELDS = ["battery_range_low_marker", "reserved_bottom_kwh", "reserved_top_kwh"]
 ERRORS = [
@@ -70,6 +72,21 @@ def test_every_file_has_the_price_feed_issue_keys():
             )
 
 
+def _weekday_keys() -> tuple[str, ...]:
+    """Read WEEKDAY_KEYS from config_flow.py without importing Home Assistant."""
+    tree = ast.parse(CONFIG_FLOW.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name) and target.id == "WEEKDAY_KEYS":
+                    return tuple(
+                        elt.value
+                        for elt in node.value.elts
+                        if isinstance(elt, ast.Constant) and isinstance(elt.value, str)
+                    )
+    raise AssertionError("WEEKDAY_KEYS not found in config_flow.py")
+
+
 def test_weekday_selector_options_are_translated():
     """The weekday SelectSelector offers WEEKDAY_KEYS ("monday".."sunday").
 
@@ -77,8 +94,9 @@ def test_weekday_selector_options_are_translated():
     left as "0".."6" never match, so the chips showed raw "monday",
     "tuesday", ... in every language.
     """
-    from custom_components.battery_optimizer.config_flow import WEEKDAY_KEYS
+    weekday_keys = _weekday_keys()
+    assert len(weekday_keys) == 7, weekday_keys
 
     for name in FILES:
         options = _load(name)["selector"]["weekday"]["options"]
-        assert sorted(options) == sorted(WEEKDAY_KEYS), name
+        assert sorted(options) == sorted(weekday_keys), name

@@ -14,9 +14,9 @@ from datetime import datetime
 from unittest.mock import AsyncMock, MagicMock
 from zoneinfo import ZoneInfo
 
-from custom_components.battery_optimizer.coordinator import (
-    BatteryOptimizerCoordinator,
-)
+import tests
+
+BatteryOptimizerCoordinator = tests.load_coordinator()[0].BatteryOptimizerCoordinator
 
 TZ = ZoneInfo("Europe/Stockholm")
 
