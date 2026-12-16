@@ -27,6 +27,15 @@ def _coord() -> BatteryOptimizerCoordinator:
     coord._soc_live_read_done = False
     coord._ran_this_session = False
     coord._soc_wait_start = None
+    # Sell-back-to-grid restart recovery (7c70a9d) already done: these tests
+    # exercise the SoC guard, not the marker restore.
+    coord._sell_back_to_grid_restored = True
+    # Price-feed repair issues (#43) reach hass; the two-day horizon reads
+    # the previous tomorrow plan.
+    coord.hass = MagicMock()
+    coord._entry = MagicMock(data={}, options={})
+    coord._forced_sell_lock = asyncio.Lock()
+    coord._last_result_tomorrow = None
     coord._get_battery_soc = MagicMock(return_value=None)
     coord._maybe_sweep_expired_rules = AsyncMock()
     coord._restore_runtime_state = AsyncMock()
@@ -148,6 +157,7 @@ def test_startup_not_defeated_by_restored_state():
     coord._startup_attempts = 0
     coord._unsub_startup = None
     coord._STARTUP_MAX_ATTEMPTS = 4
+    coord._startup_retry_delay_s = coord._STARTUP_RETRY_DELAY_S
     coord._get_battery_soc = MagicMock(return_value=None)
     coord._schedule_startup_run = MagicMock()
     coord.hass = MagicMock()

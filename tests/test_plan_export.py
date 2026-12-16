@@ -31,7 +31,7 @@ def _full_snapshot() -> dict:
 
 
 def test_full_snapshot_has_all_sections():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     for header in ("# Battery Optimizer Run Analysis", "## Configuration",
                    "## Effective inputs", "## Planned schedule",
                    "## Decision trace", "## Outcome"):
@@ -39,14 +39,14 @@ def test_full_snapshot_has_all_sections():
 
 
 def test_plan_rows_rendered():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "discharge" in md and "idle" in md
     assert "19:00" in md   # slot 76 -> 19:00
     assert "22:00" in md   # slot 88 -> 22:00
 
 
 def test_trace_numbers_rendered():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "total_discharge_budget" in md and "11.25" in md
     assert "case_a_floor" in md and "0.033" in md
 
@@ -55,18 +55,18 @@ def test_skipped_snapshot_renders():
     md = render_analysis({
         "state": "soc_guard_skip", "planned": False, "reason": "checkpoint",
         "last_known_soc": None,
-    })
+    }, currency="EUR")
     assert "Skipped run" in md
     assert "No schedule was produced" in md
 
 
 def test_missing_snapshot_is_tolerated():
-    md = render_analysis({})
+    md = render_analysis({}, currency="EUR")
     assert "# Battery Optimizer Run Analysis" in md
 
 
 def test_cost_breakdown_renders():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "## Cost breakdown" in md
     for key in ("baseline_cost", "optimized_cost", "actual_cost",
                 "wear_cost_total", "gross_savings", "net_profit"):
@@ -75,7 +75,7 @@ def test_cost_breakdown_renders():
 
 def test_derived_actual_cost_fallback():
     """actual_cost absent -> derived from baseline_cost - total_profit."""
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     # baseline 2.0 - total_profit 0.5 = 1.5
     assert "1.5" in md
     # net_profit 0.4 -> optimized_cost = baseline - net_profit = 1.6
@@ -83,7 +83,7 @@ def test_derived_actual_cost_fallback():
 
 
 def test_emaldo_plan_section_renders():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "## Internal plan cost (Emaldo baseline)" in md
     assert "emaldo_plan_cost" in md
     assert "1.8" in md     # emaldo_plan_cost
@@ -91,7 +91,7 @@ def test_emaldo_plan_section_renders():
 
 
 def test_ai_evaluation_section_renders():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "## AI evaluation" in md
     # grouped, like-for-like blocks
     assert "### Benchmarks — money saved" in md
@@ -112,7 +112,7 @@ def test_ai_evaluation_section_renders():
 
 
 def test_ai_evaluation_denominators_named():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "improvement_over_emaldo" in md
     assert "divided by the internal-plan cost" in md
 
@@ -120,14 +120,14 @@ def test_ai_evaluation_denominators_named():
 def test_budget_used_row_when_trace_has_budget():
     snap = _full_snapshot()
     snap["trace"]["total_discharge_budget"] = 10.0
-    md = render_analysis(snap)
+    md = render_analysis(snap, currency="EUR")
     assert "budget_used" in md
     # cycled 1.5 of budget 10.0 -> 15.0%
     assert "15.0%" in md
 
 
 def test_plan_cost_comparison_renders():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "## Plan cost comparison" in md
     assert "### Cost ordering" in md
     assert "Internal plan" in md
@@ -136,5 +136,5 @@ def test_plan_cost_comparison_renders():
 
 
 def test_plan_cost_comparison_absent_when_no_outcome():
-    md = render_analysis(_full_snapshot())
+    md = render_analysis(_full_snapshot(), currency="EUR")
     assert "Plan cost comparison" in md
