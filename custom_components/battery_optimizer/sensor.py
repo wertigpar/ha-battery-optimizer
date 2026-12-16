@@ -1046,7 +1046,7 @@ class SolarBalanceSensor(_BaseOptimizerSensor):
 
     @property
     def _report(self) -> dict | None:
-        opts = self.coordinator.config_entry.options
+        opts = self.coordinator.config
         band = None
         try:
             capacity = float(opts.get("battery_capacity_kwh") or 0.0)
@@ -1076,7 +1076,7 @@ class VatMultiplierSensor(_BaseOptimizerSensor):
     @property
     def native_value(self) -> float:
         return float(
-            self.coordinator.config_entry.options.get(
+            self.coordinator.config.get(
                 CONF_VAT_MULTIPLIER, self.coordinator._locale.vat_multiplier
             )
         )
@@ -1099,7 +1099,7 @@ class GridTransferFeeSensor(_BaseOptimizerSensor):
     @property
     def native_value(self) -> float:
         return float(
-            self.coordinator.config_entry.options.get(
+            self.coordinator.config.get(
                 CONF_TRANSFER_FEE_BUY, self.coordinator._locale.transfer_fee_buy
             )
         )
@@ -1122,7 +1122,7 @@ class FeedInSalesCommissionSensor(_BaseOptimizerSensor):
     @property
     def native_value(self) -> float:
         return float(
-            self.coordinator.config_entry.options.get(
+            self.coordinator.config.get(
                 CONF_SALES_COMMISSION, self.coordinator._locale.sales_commission
             )
         )
@@ -1145,7 +1145,7 @@ class BatteryWearCostSensor(_BaseOptimizerSensor):
     @property
     def native_value(self) -> float:
         return float(
-            self.coordinator.config_entry.options.get(
+            self.coordinator.config.get(
                 CONF_BATTERY_WEAR_COST, self.coordinator._locale.battery_wear_cost
             )
         )
