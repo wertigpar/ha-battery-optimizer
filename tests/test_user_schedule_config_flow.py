@@ -1098,7 +1098,7 @@ def test_set_rule_enabled_updates_subentry_and_reruns():
     import asyncio
 
     sub = ConfigSubentry(
-        subentry_id="s1", subentry_type="rule",
+        subentry_id="s1", subentry_type="rule", title="R", unique_id=None,
         data={"level": "weekday", "days": [0], "start_time": "07:00",
               "end_time": "17:00", "action": "charge", "soc_target": 80,
               "pv_sell": "inherit", "label": "R", "enabled": True},
@@ -1107,20 +1107,35 @@ def test_set_rule_enabled_updates_subentry_and_reruns():
     entry.subentries = {"s1": sub}
     updated = {}
 
-    async def fake_update(entry_, sub_, data=None):
+    # ConfigEntries.async_update_subentry is a @callback returning bool, not
+    # a coroutine; an AsyncMock here hid an `await` that raised TypeError.
+    def fake_update(entry_, sub_, *, data=None, title=None):
         updated["data"] = data
+        updated["title"] = title
+        return True
 
     coord = object.__new__(BatteryOptimizerCoordinator)
     coord._entry = entry
     coord.hass = MagicMock()
     coord.hass.config_entries = MagicMock()
-    coord.hass.config_entries.async_update_subentry = AsyncMock(side_effect=fake_update)
+    coord.hass.config_entries.async_update_subentry = MagicMock(side_effect=fake_update)
     coord.run_optimizer = AsyncMock()
 
-    asyncio.get_event_loop().run_until_complete(coord.set_rule_enabled("s1", False))
-
+    # After HA start the update listener re-runs (config_change); a second
+    # run from here would overlap it.
+    coord._ha_started = True
+    asyncio.run(coord.set_rule_enabled("s1", False))
     assert updated["data"]["enabled"] is False
-    coord.run_optimizer.assert_awaited_once()
+    assert "(disabled)" in updated["title"]
+    coord.run_optimizer.assert_not_awaited()
+
+    # Before HA start the listener does not run, so the switch re-runs itself.
+    coord._ha_started = False
+    asyncio.run(coord.set_rule_enabled("s1", True))
+    assert updated["data"]["enabled"] is True
+    coord.run_optimizer.assert_awaited_once_with(
+        reason="rule_enabled_changed", force=True
+    )
 
 
 def test_rule_enabled_switch_reflects_and_toggles():

@@ -5486,14 +5486,18 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         removed = 0
         for sub_id in ids:
             try:
-                if await self.hass.config_entries.async_remove_subentry(
+                # @callback returning bool, not a coroutine: never await it.
+                if self.hass.config_entries.async_remove_subentry(
                     self._entry, sub_id
                 ):
                     removed += 1
             except Exception:
                 _LOGGER.exception("Failed to remove expired rule %s", sub_id)
+        # No re-run here: the sweep runs at the start of run_optimizer, before
+        # the rules are read, so the current run already plans without them,
+        # and each removal fires the entry's update listener (config_change).
         if removed:
-            await self.run_optimizer(reason="expired_rules_swept", force=True)
+            _LOGGER.info("Removed %d expired date rule(s)", removed)
 
     # ── Listeners ─────────────────────────────────────────────────────
 
@@ -5978,18 +5982,24 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Enable/disable a single User Schedule rule (Pause/Resume).
 
         Persists the flag onto the rule subentry (merge, not overwrite),
-        refreshes the subentry title (disabled rules show "(disabled)") and
-        re-runs the optimizer so the schedule is recomputed immediately.
+        refreshes the subentry title (disabled rules show "(disabled)"). The
+        schedule is recomputed by the update listener the change fires.
         """
         sub = self._entry.subentries.get(subentry_id)
         if sub is None:
             return
         data = {**dict(sub.data), "enabled": bool(enabled)}
         title = rule_title(rule_from_data(data))
-        await self.hass.config_entries.async_update_subentry(
+        # @callback (returns bool, not a coroutine): awaiting it raised
+        # TypeError after the update.
+        changed = self.hass.config_entries.async_update_subentry(
             self._entry, sub, data=data, title=title
         )
-        await self.run_optimizer(reason="rule_enabled_changed", force=True)
+        # A changed subentry fires the entry's update listener, which re-runs
+        # the optimizer (config_change) once HA has started. A second run here
+        # would overlap it: run_optimizer is not serialized.
+        if changed and not self._ha_started:
+            await self.run_optimizer(reason="rule_enabled_changed", force=True)
 
     async def _set_pv_switch(self, turn_on: bool) -> None:
         """Turn the Emaldo third-party PV switch on or off.
