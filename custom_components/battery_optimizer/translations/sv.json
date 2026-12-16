@@ -427,13 +427,13 @@
     },
     "weekday": {
       "options": {
-        "0": "Måndag",
-        "1": "Tisdag",
-        "2": "Onsdag",
-        "3": "Torsdag",
-        "4": "Fredag",
-        "5": "Lördag",
-        "6": "Söndag"
+        "monday": "Måndag",
+        "tuesday": "Tisdag",
+        "wednesday": "Onsdag",
+        "thursday": "Torsdag",
+        "friday": "Fredag",
+        "saturday": "Lördag",
+        "sunday": "Söndag"
       }
     },
     "precharge_horizon_days": {

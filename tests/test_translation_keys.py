@@ -68,3 +68,17 @@ def test_every_file_has_the_price_feed_issue_keys():
             assert issues[key]["description"].strip(), (
                 f"{name}: empty description for {key}"
             )
+
+
+def test_weekday_selector_options_are_translated():
+    """The weekday SelectSelector offers WEEKDAY_KEYS ("monday".."sunday").
+
+    The frontend looks a chip up as selector.weekday.options.<value>; keys
+    left as "0".."6" never match, so the chips showed raw "monday",
+    "tuesday", ... in every language.
+    """
+    from custom_components.battery_optimizer.config_flow import WEEKDAY_KEYS
+
+    for name in FILES:
+        options = _load(name)["selector"]["weekday"]["options"]
+        assert sorted(options) == sorted(WEEKDAY_KEYS), name
