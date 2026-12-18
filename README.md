@@ -43,15 +43,27 @@ A Home Assistant custom integration that optimizes Emaldo battery charge/dischar
 
 ```mermaid
 flowchart LR
-    price["Spot prices<br/>Emaldo or price sensor"] --> opt
-    pv["PV forecast<br/>Solcast or Emaldo"] --> opt
-    soc["Battery SoC<br/>Emaldo"] --> opt
-    opt["Greedy optimizer<br/>96 slots of 15 min per day"] --> rules["User schedule rules<br/>override chosen slots"]
-    rules --> sched["Battery schedule<br/>emaldo.apply_bulk_schedule"]
-    rules --> pvsw["PV sell plan<br/>switch.power_store_third_party_pv"]
-    opt --> sell["Forced sell, optional<br/>Emaldo manual selling"]
-    opt --> sensors["Sensors and dashboard"]
+    price["Spot prices"] --> opt
+    pv["PV forecast"] --> opt
+    soc["Battery SoC"] --> opt
+    opt["Optimizer"] --> rules["User rules"]
+    rules --> sched["Battery plan"]
+    rules --> pvsw["PV switch"]
+    opt --> sell["Forced sell"]
+    opt --> dash["Sensors"]
 ```
+
+| Box | What it is |
+|---|---|
+| Spot prices | Nord Pool prices from the Emaldo integration or a price sensor |
+| PV forecast | Solcast or the Emaldo unit's own forecast |
+| Battery SoC | State of charge from the Emaldo integration |
+| Optimizer | Greedy planner, 96 slots of 15 minutes per day |
+| User rules | Your schedule rules, which override chosen slots |
+| Battery plan | Pushed with `emaldo.apply_bulk_schedule` |
+| PV switch | The PV sell plan, on `switch.power_store_third_party_pv` |
+| Forced sell | Optional selling at price peaks, through Emaldo manual selling |
+| Sensors | Status, costs, savings and schedule charts |
 
 **Optimization strategy (greedy, self-consumption model).** The Emaldo battery
 load-matches when it discharges: it covers the household load and does not export
