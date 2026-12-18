@@ -2,8 +2,17 @@
 
 Example dashboard cards for the Battery Optimizer sensors. Back to the [README](README.md).
 
-All charts need [apexcharts-card](https://github.com/RomRider/apexcharts-card) from HACS.
-The entity IDs are the defaults; replace them if your entities are named differently.
+## Before copying a card
+
+Most charts use [ApexCharts Card](https://github.com/RomRider/apexcharts-card) from HACS.
+The native Home Assistant `history-graph` example under [Realized Grid Cost](#realized-grid-cost)
+works without it.
+
+Open **Developer Tools → States** and find the entities used by the card.
+IDs can vary with the configuration entry name and installation history.
+For example, the User Schedule sensor may end in `_user_schedule` or
+`_user_schedule_chart`. Look for the `schedule` attribute and use the matching
+entity ID throughout the card, including any JavaScript references.
 
 ## Contents
 
@@ -301,10 +310,15 @@ series:
 
 ![Realized Grid Cost](images/dashboards/realized-grid-cost.png)
 
-Shows the **actual** (not planned) grid cost wave for the day. Two sensors back it:
+The chart shows the whole household’s net grid cost in the configured currency.
+For example, if imports cost 4 SEK and exports earn 10 SEK, the net cost is
+**−6 SEK**. Direct solar exports alone can produce this result even if the
+battery sold no energy.
 
-- `sensor.battery_optimizer_configuration_realized_cost_today` — signed net grid cost realized so far today (€); import spend minus export refund.
-- `sensor.battery_optimizer_configuration_realized_cost_history` — latest 15-minute slot's signed net cost (€), with a `slots` attribute carrying today's per-slot records as JSON.
+The chart uses two sensors:
+
+- `sensor.battery_optimizer_configuration_realized_cost_today` — signed net grid cost realized so far today; import spend minus export refund.
+- `sensor.battery_optimizer_configuration_realized_cost_history` — latest 15-minute slot's signed net cost, with a `slots` attribute carrying today's per-slot records as JSON.
 
 Both depend on the **Grid import sensor** / **Grid export sensor** config options (cumulative kWh counters). Left empty, they auto-detect the linked Emaldo unit's grid counters (any model). Values accrue per 15-minute slot — the first ~30 minutes after a restart only seeds the counter, then recording begins. The Battery dashboard ships with a `history-graph` card using these two entities.
 
@@ -319,7 +333,7 @@ Both sensors also publish a per-slot breakdown of the day's energy:
 
 ```yaml
 type: history-graph
-title: Realized grid cost (EUR)
+title: Realized grid cost
 hours_to_show: 24
 entities:
   - entity: sensor.battery_optimizer_configuration_realized_cost_today
@@ -713,7 +727,11 @@ where user rules override the optimizer plan.
 
 ![Active Schedule (AI vs Optimizer)](images/dashboards/active-schedule-ai-vs-optimizer.png)
 
-Shows what the device will actually execute — the live device schedule combining the internal AI plan with the optimizer's overrides. Each slot is colored by **mode** (charge/discharge/idle) and shaded by **source**: muted bars are device AI plan slots, vivid bars are optimizer override slots, and an orange top layer marks slots governed by a user schedule rule. `yaxis.max` is `3.2` because an optimizer override slot with an active user rule stacks to full height.
+This chart shows the device’s current schedule. Blank earlier slots do not prove
+the battery was idle. Check recorded battery power and state of charge in
+[Plan vs Actual](#plan-vs-actual) or Home Assistant History to see what happened.
+
+The schedule combines the internal AI plan with the optimizer’s overrides. Each slot is colored by **mode** (charge/discharge/idle) and shaded by **source**: muted bars are device AI plan slots, vivid bars are optimizer override slots, and an orange top layer marks slots governed by a user schedule rule. `yaxis.max` is `3.2` because an optimizer override slot with an active user rule stacks to full height.
 
 - **Green** = charge
 - **Red** = discharge
@@ -847,8 +865,6 @@ series:
       const schedule = entity.attributes.schedule || [];
       return schedule.map(s => [new Date(s.t).getTime(), s.source === 'user' ? 1 : 0]);
 ```
-
-> **Entity name:** this example uses `sensor.battery_optimizer_user_schedule`. After deploying a component build that registers the renamed sensor, swap to `sensor.battery_optimizer_user_schedule_chart` in this series (and in the "User Schedule" / "Schedule Source" examples).
 
 ## Plan vs Actual
 

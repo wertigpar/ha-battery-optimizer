@@ -121,8 +121,11 @@ battery are described in [OPTIMIZER_DESIGN.md](OPTIMIZER_DESIGN.md).
 
 ## Quick Start
 
-The defaults are chosen so that a new install only plans with the battery and
-changes nothing else. A minimal first setup:
+> **Battery control is active by default.** The optimizer can send charging and
+> discharging instructions to your battery from the first run. Forced Sell and
+> PV Sell Strategy are optional and start disabled.
+
+A minimal first setup:
 
 1. Install and configure the [Emaldo integration](https://github.com/wertigpar/ha-emaldo)
    and check that the battery SoC sensor updates.
@@ -159,8 +162,8 @@ speculative pre-charge price ceiling and **Forced sell min profit** follow the c
 | **Solcast today sensor** | Entity ID of the Solcast today forecast sensor. Only used when **PV forecast source** is `solcast`. | `sensor.solcast_pv_forecast_forecast_today` |
 | **Solcast tomorrow sensor** | Entity ID of the Solcast tomorrow forecast sensor. Only used when **PV forecast source** is `solcast`. | `sensor.solcast_pv_forecast_forecast_tomorrow` |
 | **VAT multiplier** | VAT multiplier applied to spot price when buying (1.255 = 25.5% Finnish VAT) | `1.255` |
-| **Grid transfer fee** | Transfer fee added to buy price (€/kWh) | `0.0776` |
-| **Sales commission** | Commission deducted from sell price (€/kWh) | `0.003` |
+| **Grid transfer fee** | Transfer fee added to buy price (currency/kWh) | `0.0776` |
+| **Sales commission** | Commission deducted from sell price (currency/kWh) | `0.003` |
 | **Battery capacity** | Total battery capacity in kWh | `15.0` |
 | **Max charge power** | The inverter's maximum charge **capability** in kW — a limit, not a setpoint target. Emaldo exposes no other power control and runs the inverter at full power, so the value also fixes the energy available per 15-minute slot (kW × 0.25 h); for Emaldo inverters it is typically around 10 kW — under-sizing forced-sell slots is safe but leaves money on the table, over-sizing plans headroom the inverter cannot deliver. | `10.0` |
 | **Max discharge power** | The inverter's maximum discharge **capability** in kW — a limit, not a setpoint target. Emaldo exposes no other power control and forced selling always runs the inverter at this power, so the value also fixes the energy available per 15-minute slot (kW × 0.25 h); for Emaldo inverters it is typically around 10 kW — under-sizing forced-sell slots is safe but leaves money on the table, over-sizing plans headroom the inverter cannot deliver. | `10.0` |
@@ -172,7 +175,7 @@ speculative pre-charge price ceiling and **Forced sell min profit** follow the c
 | **Reserved at bottom (kWh)** | Optional. Capacity the contract reserves at the bottom of the pack. If the reserve exceeds Min SoC, the planned floor is raised to cover it (`max()`), so discharge never aims into reserved capacity. `0` for Flexible Grid Rewards. | `0` |
 | **Reserved at top (kWh)** | Optional. Capacity the contract reserves at the top of the pack. If the reserve lowers the ceiling below Max SoC, the planned ceiling is lowered to respect it (`min()`), so charging never aims into it. `0` for Flexible Grid Rewards. | `0` |
 | **Base household load** | Estimated constant household load in kW. Used when auto-tune is disabled. | `1.0` |
-| **Battery wear cost** | Cost per kWh cycled (€/kWh) — accounts for battery degradation. Typical LFP: 1–5 snt/kWh. | `0.03` |
+| **Battery wear cost** | Cost per kWh cycled (currency/kWh) — accounts for battery degradation. Typical LFP: 1–5 snt/kWh. | `0.03` |
 | **Idle power consumption** | Constant power draw of the battery unit itself (kW). Drains SoC even when idle. | `0.1` |
 | **Auto-tune base load** | When enabled, the optimizer computes base load from recorder history instead of using the static value above. | `false` |
 | **Household load power sensor** | Entity ID of a combined household load power sensor in Watts (e.g. `sensor.combined_power`). Required when auto-tune is enabled. | *(empty)* |
@@ -195,8 +198,8 @@ speculative pre-charge price ceiling and **Forced sell min profit** follow the c
 | **Optimizer re-run interval** | How often (minutes) the optimizer re-runs to refresh the schedule: 15, 30, 60, or 120. | `120` |
 | **Forced sell enabled** | Enable two-tier forced selling at price peaks (manual-sell arbitrage). Battery-tier drives the emaldo `manual_selling` switch (discharge at the configured **Max discharge power**); PV-tier releases solar-surplus slots to idle so the inverter auto-exports. | `false` |
 | **Forced sell max energy (kWh/day)** | Daily forced-sell energy budget in kWh per day (`forced_sell_max_kwh_pd`), split between the battery and PV tiers. `0` means **no limit** — forced selling stays enabled and may sell every eligible slot. | `0.0` |
-| **Forced sell min profit** | Minimum net profit per kWh sold (€/kWh). Battery tier: `sell × η_rt − wear − replacement buy` must clear it (see [Forced Sell](#forced-sell-manual-sell-arbitrage) — wear is charged at full cost, not scaled by η_rt); PV tier: `sell − replacement buy × η_rt` must clear it (no wear). Defaults to `0.02` when the budget is enabled. | `0.02` |
-| **Forced sell min price** | Absolute sell-price floor (€/kWh). Slots below this never sell, regardless of profit gate. | `0.0` |
+| **Forced sell min profit** | Minimum net profit per kWh sold (currency/kWh). Battery tier: `sell × η_rt − wear − replacement buy` must clear it (see [Forced Sell](#forced-sell-manual-sell-arbitrage) — wear is charged at full cost, not scaled by η_rt); PV tier: `sell − replacement buy × η_rt` must clear it (no wear). Defaults to `0.02` when the budget is enabled. | `0.02` |
+| **Forced sell min price** | Absolute sell-price floor (currency/kWh). Slots below this never sell, regardless of profit gate. | `0.0` |
 
 > **Internal PV-sell tuning constants** (not UI-configurable — edit the `BatteryConfig` dataclass defaults in `optimizer.py` to change): `pv_sell_solar_margin` (default `0.95`, minimum fraction of needed solar energy required to allow selling), `pv_sell_min_price_spread` (default `0.0`, absolute sell-price floor in €/kWh — selling also requires the sell price to exceed the slot's stored value), `pv_sell_margin` (default `1.0`, multiplier on the stored-value sell threshold — `1.05` requires a 5% premium over storage before exporting), `solar_forecast_margin` (default `0.85`, fraction of discharge-slot surplus solar credited to the grid-charge balance).
 
@@ -382,6 +385,11 @@ The **Plan Accuracy** sensor compares planned vs actual energy (discharge,
 charge, solar) for the slots elapsed since the last optimizer run. Its state
 is the signed discharge error in kWh; its attributes carry the full per-run
 breakdown (`planned_*_kwh`, `actual_*_kwh`, `*_error_kwh`).
+
+For example, if the plan called for 1.5 kWh of discharge since the last run
+and the battery delivered 1.2 kWh, the sensor reads **−0.3 kWh** (actual
+minus planned). A value near zero means discharge matched the plan for
+that interval. Check `solar_error_kwh` separately for the solar forecast.
 
 Since HA's recorder strips sensor attributes, the per-run values would
 normally be lost after the next run. The integration therefore writes every
@@ -589,8 +597,8 @@ cards by default. Two clean ways to surface them:
   card content:
 
     Rest of the day details
-    - Wear: {{state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'wear_cost')}} €
-    - Tax:  {{state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'grid_tax')}} €
+    - Wear: {{state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'wear_cost')}} {{ state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'unit_of_measurement') }}
+    - Tax:  {{state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'grid_tax')}} {{ state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'unit_of_measurement') }}
 
   ![Markdown card showing plan-cost attributes on a dashboard](images/markdown-card-attributes.png)
 
@@ -944,21 +952,21 @@ The sensor may include both today's and tomorrow's data in the same list — ent
 
 ## Sensors
 
-The integration creates 26 sensor entities:
+Monetary values use the configured currency. The integration creates 26 sensor entities:
 
 | Entity | Type | Description | Attributes |
 |---|---|---|---|
 | **Optimizer Status** | sensor | Current state: `idle`, `active`, or `scheduled` | `reason`, `charge_slots`, `discharge_slots`, `idle_slots`, `safeguard_slots`, `soc_guard_marker`, `balancing_active` |
 | **Last Optimization** | sensor | Timestamp of the last optimizer run | — |
 | **Current Slot Action** | sensor | What the battery is doing right now: `charge`, `discharge`, `idle`, `none`, `unknown` | `slot_index`, `slot_value`, `buy_price`, `sell_price`, `solar_kw`, `soc_after` |
-| **Rest of Day Estimated Savings** | monetary | Estimated profit/savings for the rest of today (€), **net of battery wear** (`total_profit − wear_cost_total`) | `gross_savings`, `wear_cost`, `cycled_kwh` |
-| **Rest of Day Baseline Cost** | monetary | Estimated cost for rest of today with **no battery** (€). Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
-| **Rest of Day Emaldo Cost** | monetary | Estimated cost for rest of today following the Emaldo device's own AI schedule (€), netted for its own cycles. Models third-party-PV behavior: with PV enabled surplus solar charges the battery in *any* mode (grid only tops up in charge-mode slots); with PV off solar is exported and the house draws the full base load | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
-| **Rest of Day Optimizer Cost** | monetary | Estimated cost for rest of today following the optimizer's plan (€). Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
-| **Tomorrow Estimated Savings** | monetary | Estimated profit/savings for tomorrow's schedule (€), net of battery wear | — |
-| **Tomorrow Baseline Cost** | monetary | Estimated cost for tomorrow with **no battery** (€). Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
-| **Tomorrow Emaldo Cost** | monetary | Estimated cost for tomorrow following the Emaldo device's own AI schedule (€), netted for its own cycles | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
-| **Tomorrow Optimizer Cost** | monetary | Estimated cost for tomorrow following the optimizer's plan (€). Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
+| **Rest of Day Estimated Savings** | monetary | Estimated profit/savings for the rest of today, **net of battery wear** (`total_profit − wear_cost_total`) | `gross_savings`, `wear_cost`, `cycled_kwh` |
+| **Rest of Day Baseline Cost** | monetary | Estimated cost for rest of today with **no battery**. Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
+| **Rest of Day Emaldo Cost** | monetary | Estimated cost for rest of today following the Emaldo device's own AI schedule, netted for its own cycles. Models third-party-PV behavior: with PV enabled surplus solar charges the battery in *any* mode (grid only tops up in charge-mode slots); with PV off solar is exported and the house draws the full base load | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
+| **Rest of Day Optimizer Cost** | monetary | Estimated cost for rest of today following the optimizer's plan. Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
+| **Tomorrow Estimated Savings** | monetary | Estimated profit/savings for tomorrow's schedule, net of battery wear | — |
+| **Tomorrow Baseline Cost** | monetary | Estimated cost for tomorrow with **no battery**. Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
+| **Tomorrow Emaldo Cost** | monetary | Estimated cost for tomorrow following the Emaldo device's own AI schedule, netted for its own cycles | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
+| **Tomorrow Optimizer Cost** | monetary | Estimated cost for tomorrow following the optimizer's plan. Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
 | **Schedule Chart** | diagnostic | Summary string (e.g. `5C 8D 83I`) with full schedule in attributes | `schedule` (list of 96–192 slots), `total_profit`, `baseline_cost`, `activated_time`, `soc_guard_marker`, `soc_history`, `enforcement` (push and device read-back bookkeeping: `last_push_at`, `last_push_ok_at`, `push_fail_streak`, `confirmed_at`, `lost_at`, `repush_count`, `last_reassert_reason` — alarm on `lost_at` advancing or `repush_count` growing; `plan_source` on the Emaldo side cannot serve as this signal because it keeps the last override read-back) |
 | **Manual Sell Schedule** | diagnostic | Forced-sell (price-peak arbitrage) plan window. Summary e.g. `3 slots · 5.2 kWh (battery 4.5 · pv 0.7)`; only present when forced sell is enabled and a profitable window exists | `manual_sell` (per-slot window), `sell_target_kwh`, `sell_revenue`, `sell_profit`, `sources` (`battery`/`pv` slot counts) |
 | **Emaldo Schedule** | diagnostic | Summary string (e.g. `79C 84D 29I`) with Emaldo's internal schedule in attributes. Shows what the battery's own AI planned *before* the optimizer overrides it. | `schedule` (list of 96–192 slots with `mode`, `state`, `buy`, `sell`, `solar`) |
@@ -967,8 +975,8 @@ The integration creates 26 sensor entities:
 | **Solar Regime** | diagnostic | Durable no-refill regime gate: `engaged`, `not_engaged`, or `unknown` (before the first run). Engaged = winter/snow regime active → discharge must beat the cheapest known future grid recharge (see [Solar Regime](#solar-regime)) | `ewma`, `forecast_fraction`, `low_days`, `high_days`, `last_updated`, `band_kwh`, `engage_threshold`, `disengage_threshold`, `debounce_days` |
 | **Solar Balance** | diagnostic | Average daily solar production (kWh) over the trailing 7 days from the accuracy records (`unknown` before 5 sampled days). Context for "is the home a net importer/exporter?" — display only, never gates planning | `daily_base_load_kwh`, `self_sufficiency` (<1 = net importer), `battery_days`, `usable_band_kwh`, `days_sampled`, `window_start`, `window_end`, `solar_source` |
 | **User Schedule** | diagnostic | Effective user rule overlay on the plan: slots a rule governs carry `source: user`, untouched slots carry `source: optimizer`. Full 48 h window (192 slots) so the chart aligns with the other schedule charts. | `schedule` (list of up to 192 slots with `source`, `soc_target`, `pv_sell`, `pv_source`) |
-| **Realized Cost History** | none (currency, signed) | Actual billed-minus-refunded grid cost for the latest 15-min slot (€), signed (negative = refund). Derived from import/export energy counters, priced with the last optimizer run's buy/sell vectors — *real* money, not the plan. Plot this entity's history to see the daily cost wave. | `slots` (today's per-slot records as JSON for an ApexCharts card), `today_net`, `today_buy`, `today_sell`, `slot`, `buy_price`, `sell_price`, `import_kwh`, `export_kwh` |
-| **Realized Cost Today** | none (currency, signed) | Signed net grid cost realized so far today (€) — import spend minus export refund. Survives recorder pruning via a 60-day JSON sidecar. | `buy_total`, `sell_total`, `import_kwh`, `export_kwh` |
+| **Realized Cost History** | none (currency, signed) | Actual billed-minus-refunded grid cost for the latest 15-min slot, signed (negative = refund). Derived from import/export energy counters, priced with the last optimizer run's buy/sell vectors — *real* money, not the plan. Plot this entity's history to see the daily cost wave. | `slots` (today's per-slot records as JSON for an ApexCharts card), `today_net`, `today_buy`, `today_sell`, `slot`, `buy_price`, `sell_price`, `import_kwh`, `export_kwh` |
+| **Realized Cost Today** | none (currency, signed) | Signed net grid cost realized so far today — import spend minus export refund. Survives recorder pruning via a 60-day JSON sidecar. | `buy_total`, `sell_total`, `import_kwh`, `export_kwh` |
 | **VAT Multiplier** | diagnostic | The VAT multiplier in use | — |
 | **Grid Transfer Fee** | diagnostic | The grid transfer fee in use (currency/kWh) | — |
 | **Feed-in Sales Commission** | diagnostic | The sales commission in use (currency/kWh) | — |
@@ -1110,6 +1118,12 @@ The report is a plain markdown file written to your Home Assistant **config dire
    - Terminal: `cat /config/battery_optimizer_analysis.md`.
 3. **Read it** — the file is written for humans *and* LLMs: cost breakdown (baseline vs optimizer vs the Emaldo internal-plan benchmark), decision trace (gates/budgets), per-slot plan, and an "AI evaluation" section. Paste the whole file into an LLM chat to get a plan-quality review.
 
+**Check the start slot and the end of the planning window.** A late-evening
+report can include the cost of charging tonight while the benefit of using
+that energy tomorrow falls outside the comparison. Each export overwrites
+`battery_optimizer_analysis.md`. Save a copy before exporting again if you
+want to compare runs.
+
 The coordinator also keeps companion sidecar JSONs in the same directory — copy them along if you want raw data:
 
 | File | Content |
@@ -1204,6 +1218,19 @@ Ready-made [ApexCharts](https://github.com/RomRider/apexcharts-card) cards, with
 The `schedule` attribute these charts read is described in [Schedule Chart Attribute Format](#schedule-chart-attribute-format).
 
 ## FAQ
+
+### Understanding your battery’s behaviour
+
+| What you see | What to check first |
+| --- | --- |
+| The battery charges overnight despite a sunny forecast | Check how much solar energy is expected before the next expensive period and how [Solar-Aware Grid Charging](#solar-aware-grid-charging) accounts for forecast uncertainty. |
+| Discharge stops above Min SoC | Check the recovery buffer, Emaldo reserves and [SoC Guard](#soc-guard). |
+| The battery skips a high selling price | Compare export revenue with the cost of buying energy back later. Check [Forced Sell](#is-forced-selling-worth-turning-on) limits and minimum profit. |
+| The plan shows discharge but the battery is idle | Compare [the plan with measured power](DASHBOARDS.md#plan-vs-actual) and check [what can prevent discharge](#a-discharge-slot-is-planned-but-the-battery-does-not-discharge-why). |
+| The solar forecast stays at zero | Check the [forecast source](#pv-forecast-source). For an Emaldo Store using the device forecast, check the 3rd Party PV setting. |
+| Earlier slots are blank | Compare [Active Schedule](DASHBOARDS.md#active-schedule-ai-vs-optimizer) with recorded power and state of charge. |
+| Grid cost is negative | Check [whole-house export credits](DASHBOARDS.md#realized-grid-cost), including direct solar exports. |
+| Plan Accuracy stays near zero | Check the [time since the last run](#plan-accuracy) and inspect solar error separately. |
 
 ### Why does the battery sit idle while the house buys from the grid?
 
