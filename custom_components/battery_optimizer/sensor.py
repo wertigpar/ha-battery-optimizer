@@ -88,6 +88,8 @@ async def async_setup_entry(
         SolarBalanceSensor(coordinator, entry),
         RealizedCostHistorySensor(coordinator, entry),
         RealizedCostTodaySensor(coordinator, entry),
+        BatterySavingsSensor(coordinator, entry),
+        PaybackSensor(coordinator, entry),
         VatMultiplierSensor(coordinator, entry),
         GridTransferFeeSensor(coordinator, entry),
         FeedInSalesCommissionSensor(coordinator, entry),
@@ -299,6 +301,65 @@ class RealizedCostHistorySensor(_RealizedCostBaseSensor):
             separators=(",", ":"),
         )
         return attrs
+
+
+class BatterySavingsSensor(_BaseOptimizerSensor):
+    """Running total of what the battery saved on the grid bill.
+
+    Per slot: the grid cost without the battery minus the real grid cost,
+    from the battery's energy counters (see ``battery_saving``). A lifetime
+    total (no daily reset), so it can carry long-term statistics. It can go
+    down: energy bought into the battery is a cost until it is used.
+    """
+
+    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_state_class = SensorStateClass.TOTAL
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coordinator, entry) -> None:
+        super().__init__(coordinator, entry, "battery_savings")
+        self._attr_native_unit_of_measurement = self._currency
+        self._attr_icon = "mdi:piggy-bank"
+
+    @property
+    def native_value(self) -> float:
+        return round(self.coordinator.battery_savings["total"], 2)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        s = self.coordinator.battery_savings
+        return {
+            "since": s["since"],
+            "slots": s["slots"],
+            "rate_per_day": s["rate_per_day"],
+            "rate_days": s["rate_days"],
+        }
+
+
+class PaybackSensor(_BaseOptimizerSensor):
+    """Share of the battery investment earned back (savings + grid rewards)."""
+
+    _attr_native_unit_of_measurement = "%"
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_suggested_display_precision = 1
+
+    def __init__(self, coordinator, entry) -> None:
+        super().__init__(coordinator, entry, "payback")
+        self._attr_icon = "mdi:cash-check"
+
+    @property
+    def native_value(self) -> float | None:
+        payback = self.coordinator.payback
+        return None if payback is None else payback["percent"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        payback = self.coordinator.payback
+        if payback is None:
+            return None
+        return {k: v for k, v in payback.items() if k != "percent"} | {
+            "currency": self._currency
+        }
 
 
 class RealizedCostTodaySensor(_RealizedCostBaseSensor):

@@ -35,6 +35,11 @@ def _coord(start_day) -> BatteryOptimizerCoordinator:
     coord._cost_export_snap = None
     coord._cost_slot_written = None
     coord._cost_prev_soc = None
+    # No battery counters: the records carry no savings fields.
+    coord._battery_in_sensor = coord._battery_out_sensor = ""
+    coord._battery_in_snap = coord._battery_out_snap = None
+    coord._resolve_emaldo_entity = lambda key: None
+    coord._savings = None
     coord._last_result = None
     # Price of slot i is i (buy) and i / 100 (sell): the record shows which
     # slot's price was used.
