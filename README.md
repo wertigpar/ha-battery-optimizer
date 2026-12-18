@@ -587,7 +587,9 @@ negative). The attribute sum matches the state value exactly. Example —
 
 **Showing these attributes on a dashboard.** The subcosts live in sensor
 attributes, so they are not separate entities and don't appear as their own
-cards by default. Two clean ways to surface them:
+cards by default. In **Developer Tools → States**, find **Rest of Day Optimizer
+Cost** and check that it has `wear_cost` and `grid_tax` attributes. Substitute
+its entity ID in either example below.
 
 - **Template sensor helper** (Settings → Helpers → Template → Template a
   sensor) — turns an attribute into a real entity you can place on any card.
@@ -596,9 +598,13 @@ cards by default. Two clean ways to surface them:
 - **Markdown card** — render the attributes as inline text. Paste this as the
   card content:
 
-    Rest of the day details
-    - Wear: {{state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'wear_cost')}} {{ state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'unit_of_measurement') }}
-    - Tax:  {{state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'grid_tax')}} {{ state_attr('sensor.battery_optimizer_optimizer_plan_cost', 'unit_of_measurement') }}
+  ```jinja2
+  {% set cost = 'sensor.battery_optimizer_optimizer_plan_cost' %}
+  {% set currency = state_attr(cost, 'unit_of_measurement') %}
+  Rest of the day details
+  - Wear: {{ state_attr(cost, 'wear_cost') }} {{ currency }}
+  - Tax: {{ state_attr(cost, 'grid_tax') }} {{ currency }}
+  ```
 
   ![Markdown card showing plan-cost attributes on a dashboard](images/markdown-card-attributes.png)
 
