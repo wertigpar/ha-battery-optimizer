@@ -11,70 +11,73 @@
 
 A Home Assistant custom integration that optimizes Emaldo battery charge/discharge schedules based on electricity spot prices, solar PV forecasts, and battery state. It generates a 96-slot (15-minute resolution) daily schedule and pushes it to a battery system via a rolling 24-hour E2E override window. Integration is mainly built to work together with Emaldo Home Assistant custom component.
 
+## Contents
+
+- [How It Works](#how-it-works)
+- [Prerequisites](#prerequisites)
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Configuration](#configuration)
+- [Optional Features](#optional-features)
+- [PV Sell Strategy](#pv-sell-strategy)
+- [Full-Battery PV Cut](#full-battery-pv-cut)
+- [Forced Sell (Manual Sell Arbitrage)](#forced-sell-manual-sell-arbitrage)
+- [Speculative Grid Pre-Charge](#speculative-grid-pre-charge)
+- [Cheap-Price Charging](#cheap-price-charging)
+- [Price Sensor Format](#price-sensor-format)
+- [Sensors](#sensors)
+- [Switches](#switches)
+- [Buttons](#buttons)
+- [Services](#services)
+- [Automatic Triggers](#automatic-triggers)
+- [Emaldo Slot Encoding](#emaldo-slot-encoding)
+- [Example Automations](#example-automations)
+- [Dashboard](#dashboard)
+- [FAQ](#faq)
+- [Troubleshooting](#troubleshooting)
+- [Architecture](#architecture)
+- [Changelog](#changelog)
+- [Support](#support)
+
 ## How It Works
 
-```
- ┌──────────────┐   ┌──────────────┐   ┌──────────────┐
- │  Spot Price  │   │   Solcast    │   │  Battery SoC │
- │   Sensor     │   │  PV Forecast │   │   Sensor     │
- └──────┬───────┘   └──────┬───────┘   └──────┬───────┘
-        │                  │                  │
-        └──────────┬───────┴──────────────────┘
-                   ▼
-          ┌─────────────────────────────────────┐
-          │          Greedy Optimizer           │
-          │             (optimizer.py)          │
-          │  • 96-slot battery schedule         │
-          │  • thirdparty_pv_slots[96] (bool)   │
-          └────────────┬──────────────┬─────────┘
-                       │              │
-           ┌───────────▼──┐   ┌───────▼────────────────┐
-           │   Emaldo     │   │  switch.power_store_   │
-           │ apply_bulk_  │   │  third_party_pv         │
-           │  schedule    │   │  (PV sell strategy)     │
-           └──────────────┘   └─────────────────────────┘
+```mermaid
+flowchart LR
+    price["Spot prices<br/>Emaldo or price sensor"] --> opt
+    pv["PV forecast<br/>Solcast or Emaldo"] --> opt
+    soc["Battery SoC<br/>Emaldo"] --> opt
+    opt["Greedy optimizer<br/>96 slots of 15 min per day"] --> rules["User schedule rules<br/>override chosen slots"]
+    rules --> sched["Battery schedule<br/>emaldo.apply_bulk_schedule"]
+    rules --> pvsw["PV sell plan<br/>switch.power_store_third_party_pv"]
+    opt --> sell["Forced sell, optional<br/>Emaldo manual selling"]
+    opt --> sensors["Sensors and dashboard"]
 ```
 
-**Optimization strategy (greedy, self-consumption model):**
+**Optimization strategy (greedy, self-consumption model).** The Emaldo battery
+load-matches when it discharges: it covers the household load and does not export
+to the grid. A discharged kWh is therefore worth the grid buy price it avoids, not
+the sell price. In short, the optimizer:
 
-The Emaldo battery load-matches during discharge — it covers household load
-only and does not export to grid. Discharge value therefore equals the grid
-buy price avoided (self-consumption), not the sell/export price.
+1. Lets solar surplus charge the battery for free (idle mode).
+2. Discharges stored energy in the most expensive non-solar slots first, as long as
+   the buy price is above the battery wear cost.
+3. Charges from the grid in cheap slots only when the price spread covers the
+   efficiency losses and wear (round trip), and only for the deficit that solar and
+   the current SoC cannot cover.
+4. Keeps SoC between **Min SoC + recovery buffer** and **Max SoC**, and adds a
+   keep-alive charge if idle drain would pull the battery below the floor.
+5. Optionally sells morning solar when exporting pays more than storing
+   ([PV Sell Strategy](#pv-sell-strategy)) and sells stored energy at price peaks
+   ([Forced Sell](#forced-sell-manual-sell-arbitrage)).
 
-1. Identify solar surplus slots — battery idle mode absorbs excess PV for free.
-2. Rank non-solar slots by buy price (most expensive first for discharge).
-3. Discharge existing energy when `buy_price > wear_cost` (self-consumption saves money).
-4. Round-trip trades when the price spread covers efficiency losses + wear.
-5. **Night-pool reservation on COMBINED days**: on no/partial-solar days the
-   discharge budget runs evening → morning → night, so the cheapest night
-   slots are starved even though the battery holds stored energy. A
-   reservation bias (hardcoded default 0.6, module constant
-   `_NIGHT_RESERVE_BIAS` in `optimizer.py`) reserves a slice of the initial
-   battery pool — scaled by `bias × solar_refill_fraction / 0.95` — for the
-   cheapest pre-solar night slots **before** the main buy-desc pass runs
-   (cheapest first, so the starved slots are covered). The remaining budget
-   allocates buy-desc as before; the over-commit correction keeps the plan
-   above the floor. Bias 0 = legacy behavior (no reservation). On top of that,
-   **plateau night drain** still probes day profit vs starting SoC and drains
-   dead stored energy above the plateau edge overnight — never below the
-   edge. Skipped when the plan starts after solar onset.
-6. Grid charge only the deficit that solar + existing SoC cannot cover.
-7. **PV sell strategy** (optional): when enabled, computes a parallel `thirdparty_pv_slots[96]` plan. A single cutover time T (≤ noon by default) is chosen through an iterated simulation of the true battery need at the cutover (the plan-start SoC understates the gap caused by the sell window). Solar before T is sold to the grid (PV switch OFF) only where the sell price beats the **stored value** of that kWh — the cheapest future discharge buy price discounted by round-trip efficiency and `pv_sell_margin` (exporting only beats storing because a stored kWh displaces a future grid buy); solar from T onward charges the battery uninterrupted.
+The plan is pushed to the battery as a rolling 96-slot override: from the current
+slot onward it carries today's plan, the earlier positions carry tomorrow's plan
+when tomorrow's prices are known. Only slots where the plan differs from Emaldo's
+own AI schedule are overridden; the rest are left to the battery.
 
-**Smart override logic:**
-
-The optimizer compares its plan against the battery's internal AI schedule (read from the Emaldo integration). Only slots where the optimizer disagrees with the battery's internal plan are overridden. Matching slots are left to follow the internal schedule (value 128 = no override). The schedule is pushed as a rolling 96-slot E2E packet: positions at or after the current time-of-day slot carry today's plan, while positions before it carry tomorrow's plan (when available). After overrides are applied, the Emaldo schedule state is refreshed from the battery.
-
-**Override re-assertion:**
-
-An unchanged plan does not prove the override is still live on the battery: the device can stop enforcing it and fall back to its internal AI schedule while Emaldo's `plan_source` keeps reading `Override` (that value comes from a cached read-back, so it is not a health check). A checkpoint that finds the plan unchanged therefore re-sends the override when any of these hold:
-
-- there has been no successful push yet this session;
-- the last push failed within the last 10 minutes;
-- the last successful push is more than 30 minutes old;
-- plan accuracy shows a large discharge shortfall: at least 0.35 kWh planned since the last run but less than 25 % delivered, and the last push is at least 15 minutes old (so the shortfall can reflect it).
-
-A push that fails on every attempt is logged as a failure, not as success, and is retried at the next checkpoint. The Emaldo `apply_bulk_schedule` service returns nothing on failure, so a push that was accepted but silently dropped cannot be detected directly; the 30-minute and accuracy triggers cover that case. The run snapshot records `push_state` (`ok_at`, `last_push_at`, `fail_streak`, `reassert_reason`).
+The full algorithm (two-cycle discharge budget, night reservation, plateau drain,
+PV sell cutover), its internal constants and how the override is kept alive on the
+battery are described in [OPTIMIZER_DESIGN.md](OPTIMIZER_DESIGN.md).
 
 ## Prerequisites
 
@@ -104,9 +107,35 @@ A push that fails on every attempt is logged as a failure, not as success, and i
 
 3. Go to **Settings → Devices & Services → Add Integration → Battery Optimizer**.
 
+## Quick Start
+
+The defaults are chosen so that a new install only plans with the battery and
+changes nothing else. A minimal first setup:
+
+1. Install and configure the [Emaldo integration](https://github.com/wertigpar/ha-emaldo)
+   and check that the battery SoC sensor updates.
+2. Install Battery Optimizer ([Installation](#installation)) and add it under
+   **Settings → Devices & Services → Add Integration → Battery Optimizer**.
+3. Keep **Price data source** at `emaldo`. Set **PV forecast source** to `solcast`
+   if you have Solcast PV Forecast installed, otherwise to `emaldo`.
+4. Check the values that depend on your contract and hardware against your
+   electricity bill and the battery: **VAT multiplier**, **Grid transfer fee**,
+   **Sales commission**, **Battery capacity**, **Min SoC** and **Max SoC**.
+5. Leave the [optional features](#optional-features) off for the first days and
+   watch **Optimizer Status**, **Schedule Chart** and **Rest of Day Estimated
+   Savings**. The [dashboard cards](#dashboard) show the plan as a chart.
+6. When the plan looks right, turn on **Auto-tune base load** (needs a household
+   load power sensor) and follow **Plan Accuracy** for a few days before you tune
+   anything else.
+
 ## Configuration
 
 All parameters are set through the UI config flow. No YAML configuration needed.
+
+The defaults in the table below are those of a Finnish (EUR) install. In other installs the
+**VAT multiplier** default follows the Home Assistant country, and **Battery wear cost**, the
+speculative pre-charge price ceiling and **Forced sell min profit** follow the currency
+(EUR, SEK, NOK and DKK). Check the money values against your own contract either way.
 
 ### Config Flow Fields
 
@@ -268,7 +297,7 @@ accordingly.
 **Dashboard:** the `sensor.battery_optimizer_user_schedule_chart` sensor
 exposes the user plan (summary state + `schedule[]` attribute with
 `source` per slot, spanning today **and** tomorrow to align with the other
-schedule charts). See [Dashboard chart — User Schedule](#dashboard-chart--user-schedule)
+schedule charts). See [User Schedule chart](DASHBOARDS.md#user-schedule)
 for a ready-made card, and add the user as an extra series to the
 Schedule Source chart (`source == 'user'`).
 
@@ -553,7 +582,7 @@ cards by default. Two clean ways to surface them:
 
   ![Markdown card showing plan-cost attributes on a dashboard](images/markdown-card-attributes.png)
 
-### Price Feed Health (v0.3.34)
+### Price Feed Health
 
 When **Price data source** is `emaldo`, the optimizer reads prices from the Emaldo
 `schedule_chart` sensor. That feed can decay and serve an old schedule window. Since
@@ -586,607 +615,23 @@ The optimizer accounts for this in all calculations:
   During idle slots with solar surplus the solar energy offsets the drain, so a full battery stays at 100 % when surplus exceeds idle draw.
 - **Discharge budget**: a forward idle-only SoC simulation runs before planning to find the peak SoC the battery will reach from solar charging. The discharge budget equals `peak_soc − soc_min − reserve` (the **reserve** is `soc_recovery_buffer_pct`, default 5 % — the dischargeable bottom edge is `soc_min + buffer`, not `soc_min`, so a planned run never ends exactly at the floor with no idle-drain headroom), ensuring evening discharge is planned even when the current SoC is below `soc_min` at optimization time (e.g. SoC 12% at 8:30 AM with full solar fill expected by 13:00).
 
-## Price Sensor Format
-
-The integration reads the `data` attribute from your spot price sensor. It expects a list of objects with `start`, `end`, and `price` keys at 15-minute resolution:
-
-```yaml
-data:
-  - start: "2026-03-19 00:00:00"
-    end: "2026-03-19 00:15:00"
-    price: 1.23
-  - start: "2026-03-19 00:15:00"
-    end: "2026-03-19 00:30:00"
-    price: 1.25
-  # ... 96 entries per day
-```
-
-**Unit detection:** If the sensor's `unit_of_measurement` contains `snt`, `cent`, or `c/kWh`, prices are automatically divided by 100 to convert to €/kWh.
-
-The sensor may include both today's and tomorrow's data in the same list — entries are split by date automatically.
-
-**Supported integrations:**
-- Finnish electricity price integrations producing 15-min `data` attribute (tested)
-- Any custom sensor following the above format
-
-> **Note:** The classic Nordpool integration format with `today`/`tomorrow` hourly attributes is also supported — if 24 hourly values are given, each is expanded to 4 × 15-minute slots.
-
-## Sensors
-
-The integration creates 20 sensor entities:
-
-| Entity | Type | Description | Attributes |
-|---|---|---|---|
-| **Optimizer Status** | sensor | Current state: `idle`, `active`, or `scheduled` | `reason`, `charge_slots`, `discharge_slots`, `idle_slots`, `safeguard_slots`, `soc_guard_marker`, `balancing_active` |
-| **Last Optimization** | sensor | Timestamp of the last optimizer run | — |
-| **Current Slot Action** | sensor | What the battery is doing right now: `charge`, `discharge`, `idle`, `none`, `unknown` | `slot_index`, `slot_value`, `buy_price`, `sell_price`, `solar_kw`, `soc_after` |
-| **Rest of Day Estimated Savings** | monetary | Estimated profit/savings for the rest of today (€), **net of battery wear** (`total_profit − wear_cost_total`) | `gross_savings`, `wear_cost`, `cycled_kwh` |
-| **Rest of Day Baseline Cost** | monetary | Estimated cost for rest of today with **no battery** (€). Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
-| **Rest of Day Emaldo Cost** | monetary | Estimated cost for rest of today following the Emaldo device's own AI schedule (€), netted for its own cycles. Models third-party-PV behavior: with PV enabled surplus solar charges the battery in *any* mode (grid only tops up in charge-mode slots); with PV off solar is exported and the house draws the full base load | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
-| **Rest of Day Optimizer Cost** | monetary | Estimated cost for rest of today following the optimizer's plan (€). Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
-| **Tomorrow Estimated Savings** | monetary | Estimated profit/savings for tomorrow's schedule (€), net of battery wear | — |
-| **Tomorrow Baseline Cost** | monetary | Estimated cost for tomorrow with **no battery** (€). Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
-| **Tomorrow Emaldo Cost** | monetary | Estimated cost for tomorrow following the Emaldo device's own AI schedule (€), netted for its own cycles | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
-| **Tomorrow Optimizer Cost** | monetary | Estimated cost for tomorrow following the optimizer's plan (€). Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
-| **Schedule Chart** | diagnostic | Summary string (e.g. `5C 8D 83I`) with full schedule in attributes | `schedule` (list of 96–192 slots), `total_profit`, `baseline_cost`, `activated_time`, `soc_guard_marker`, `soc_history`, `enforcement` (push and device read-back bookkeeping: `last_push_at`, `last_push_ok_at`, `push_fail_streak`, `confirmed_at`, `lost_at`, `repush_count`, `last_reassert_reason` — alarm on `lost_at` advancing or `repush_count` growing; `plan_source` on the Emaldo side cannot serve as this signal because it keeps the last override read-back) |
-| **Manual Sell Schedule** | diagnostic | Forced-sell (price-peak arbitrage) plan window. Summary e.g. `3 slots · 5.2 kWh (battery 4.5 · pv 0.7)`; only present when forced sell is enabled and a profitable window exists | `manual_sell` (per-slot window), `sell_target_kwh`, `sell_revenue`, `sell_profit`, `sources` (`battery`/`pv` slot counts) |
-| **Emaldo Schedule** | diagnostic | Summary string (e.g. `79C 84D 29I`) with Emaldo's internal schedule in attributes. Shows what the battery's own AI planned *before* the optimizer overrides it. | `schedule` (list of 96–192 slots with `mode`, `state`, `buy`, `sell`, `solar`) |
-| **Auto Base Load** | diagnostic | The base load value (kW) currently used by the optimizer | — |
-| **Plan Accuracy** | diagnostic | Signed discharge error in kWh since last optimizer run (positive = more discharge than planned, negative = less) | `elapsed_slots`, `planned_discharge_kwh`, `planned_charge_kwh`, `planned_solar_kwh`, `actual_discharge_kwh`, `discharge_error_kwh`, `actual_charge_kwh`, `charge_error_kwh`, `actual_solar_kwh`, `solar_error_kwh`, `last_run`, `accuracy_history` (rolling summary, persisted to `battery_optimizer_accuracy.json`) |
-| **Solar Regime** | diagnostic | Durable no-refill regime gate: `engaged`, `not_engaged`, or `unknown` (before the first run). Engaged = winter/snow regime active → discharge must beat the cheapest known future grid recharge (see [Solar Regime](#solar-regime)) | `ewma`, `forecast_fraction`, `low_days`, `high_days`, `last_updated`, `band_kwh`, `engage_threshold`, `disengage_threshold`, `debounce_days` |
-| **Solar Balance** | diagnostic | Average daily solar production (kWh) over the trailing 7 days from the accuracy records (`unknown` before 5 sampled days). Context for "is the home a net importer/exporter?" — display only, never gates planning | `daily_base_load_kwh`, `self_sufficiency` (<1 = net importer), `battery_days`, `usable_band_kwh`, `days_sampled`, `window_start`, `window_end`, `solar_source` |
-| **User Schedule** | diagnostic | Effective user rule overlay on the plan: slots a rule governs carry `source: user`, untouched slots carry `source: optimizer`. Full 48 h window (192 slots) so the chart aligns with the other schedule charts. | `schedule` (list of up to 192 slots with `source`, `soc_target`, `pv_sell`, `pv_source`) |
-| **Realized Cost History** | none (currency, signed) | Actual billed-minus-refunded grid cost for the latest 15-min slot (€), signed (negative = refund). Derived from import/export energy counters, priced with the last optimizer run's buy/sell vectors — *real* money, not the plan. Plot this entity's history to see the daily cost wave. | `slots` (today's per-slot records as JSON for an ApexCharts card), `today_net`, `today_buy`, `today_sell`, `slot`, `buy_price`, `sell_price`, `import_kwh`, `export_kwh` |
-| **Realized Cost Today** | none (currency, signed) | Signed net grid cost realized so far today (€) — import spend minus export refund. Survives recorder pruning via a 60-day JSON sidecar. | `buy_total`, `sell_total`, `import_kwh`, `export_kwh` |
-
-## Switches
-
-The integration creates 2 switch entities:
-
-| Entity | Description |
-|---|---|
-| **PV Sell Strategy** | Enable/disable the PV sell strategy at runtime. When ON, the optimizer plans solar slots where third-party PV is disabled so solar is exported to grid at spot price. When OFF, solar is always used to charge the battery. Toggling triggers an immediate optimizer re-run and re-schedules PV switch transitions for the rest of the day. State persists across HA restarts. |
-| **Emaldo Control** | Enable/disable battery control via the Emaldo integration. When ON (default), the optimizer can push schedules to the battery via `apply_bulk_schedule`. When OFF, the optimizer runs and computes the schedule but does not send any commands to Emaldo — useful for testing, debugging, or running in "dry-run" mode. State persists across HA restarts. |
-
-## Buttons
-
-The integration creates 3 button entities:
-
-| Entity | Description |
-|---|---|
-| **Run Optimizer** | Manually trigger an optimization run. Equivalent to calling `battery_optimizer.run_optimizer` with `reason: manual_button, force: true`. |
-| **Clear Schedule** | Remove all battery override slots, reverting the battery to its internal (built-in) schedule. Equivalent to `battery_optimizer.clear_schedule`. |
-| **Export Plan Analysis** | Render the last optimizer run snapshot (inputs, plan, gates/budget) to `battery_optimizer_analysis.md` in the config directory. For debugging/game-forensics of the schedule chart. Equivalent to `battery_optimizer.export_plan_analysis`. |
-
-### Schedule Chart Attribute Format
-
-The `schedule` attribute on the Schedule Chart sensor contains the plan for today (96 slots) plus tomorrow when prices are available (up to 192 slots):
-
-```json
-[
-  {
-    "slot": 0,
-    "time": "00:00",
-    "t": "2026-08-18T00:00:00+03:00",
-    "day": 0,
-    "action": "idle",
-    "state": "Idle",
-    "target_soc": null,
-    "value": 0,
-    "buy": 0.3078,
-    "sell": 0.0003,
-    "solar": 0.0,
-    "soc": 20.0,
-    "profit": 0.0,
-    "export_kwh": 0.0,
-    "pv_sell": false
-  },
-  {
-    "slot": 22,
-    "time": "05:30",
-    "t": "2026-08-19T05:30:00+03:00",
-    "day": 1,
-    "action": "idle",
-    "state": "Idle",
-    "target_soc": null,
-    "value": 0,
-    "buy": 0.1415,
-    "sell": 0.0479,
-    "solar": 0.844,
-    "soc": 70.3,
-    "profit": 0.0,
-    "export_kwh": 0.0,
-    "pv_sell": true
-  },
-  {
-    "slot": 32,
-    "time": "08:00",
-    "t": "2026-08-18T08:00:00+03:00",
-    "day": 0,
-    "action": "charge",
-    "state": "Charge",
-    "target_soc": 100,
-    "value": 100,
-    "buy": 0.0528,
-    "sell": 0.0003,
-    "solar": 2.5,
-    "soc": 45.0,
-    "profit": -0.0132,
-    "export_kwh": 0.0,
-    "pv_sell": false
-  },
-  ...
-]
-```
-
-When tomorrow's prices are available, the list extends to 192 entries. Each entry has `day: 0` (today) or `day: 1` (tomorrow). The `slot` field is 0–95 within each day.
-
-**`pv_sell`** — `true` means the third-party PV switch is planned to be OFF for this slot — solar energy is exported to the grid at spot price rather than charging the battery. Always `false` when the PV sell strategy switch is disabled, solar is below 0.1 kW, or the slot's sell price does not beat the stored value of that kWh (cheapest future discharge buy discounted by round-trip efficiency and `pv_sell_margin`, plus the `pv_sell_min_price_spread` floor).
-
-The `activated_time` attribute shows the time window that was sent to the battery as override commands, e.g. `"Today 14:15–23:45 + Tomorrow 00:00–06:30"`. This indicates how far forward the schedule has been activated on the battery hardware. The Emaldo E2E override uses a rolling 24-hour window: a single 96-slot push covers today's remaining slots plus (when tomorrow's prices are available) tomorrow's early slots.
-
-This can be used with HA dashboard cards (e.g. ApexCharts) to visualize the schedule.
-
-## Services
-
-### `battery_optimizer.run_optimizer`
-
-Manually trigger an optimization run.
-
-| Parameter | Type | Default | Description |
-|---|---|---|---|
-| `reason` | string | `manual` | Tag for logging why this run was triggered |
-| `force` | boolean | `true` | If `false`, skip optimization when SoC deviation is small |
-
-**Example automation:**
-```yaml
-service: battery_optimizer.run_optimizer
-data:
-  reason: "evening_recheck"
-  force: true
-```
-
-### `battery_optimizer.clear_schedule`
-
-Remove all battery override slots, reverting the battery to its internal (built-in) schedule. Calls `emaldo.reset_to_internal` under the hood.
-
-```yaml
-service: battery_optimizer.clear_schedule
-```
-
-### `battery_optimizer.export_plan_analysis`
-
-Render the last optimizer run snapshot to `battery_optimizer_analysis.md` in the config directory. Takes no parameters. The file captures the inputs (prices, solar, SoC input path), the chosen plan per slot (action / buy / sell / SoC / profit), the decision trail (floor recovery, SoC cutover, starvation/sell gates), and the outcome — for debugging why the schedule chart chose what it did. No snapshot yet (no run since restart) → logs a warning and writes nothing.
-
-```yaml
-service: battery_optimizer.export_plan_analysis
-```
-
-### Collecting the analysis report
-
-The report is a plain markdown file written to your Home Assistant **config directory** as
-`<config>/battery_optimizer_analysis.md` (on HA OS: `/config/battery_optimizer_analysis.md`).
-
-1. **Trigger it** — either press the **Export Plan Analysis** button on the Battery Optimizer device card, or call `battery_optimizer.export_plan_analysis` (no parameters). Exporting right after pressing **Run Optimizer** gives the freshest plan.
-2. **Open the file** — any of:
-   - **File editor** or **Studio Code Server** add-on: open `battery_optimizer_analysis.md` in the config root.
-   - **Samba share**: `\\<ha-host>\config\battery_optimizer_analysis.md`.
-   - Terminal: `cat /config/battery_optimizer_analysis.md`.
-3. **Read it** — the file is written for humans *and* LLMs: cost breakdown (baseline vs optimizer vs the Emaldo internal-plan benchmark), decision trace (gates/budgets), per-slot plan, and an "AI evaluation" section. Paste the whole file into an LLM chat to get a plan-quality review.
-
-The coordinator also keeps companion sidecar JSONs in the same directory — copy them along if you want raw data:
-
-| File | Content |
-|---|---|
-| `battery_optimizer_run_snapshot.json` | Full machine-readable snapshot of the last run (prices, solar, plan, trace, outcome) |
-| `battery_optimizer_runtime.json` | Last-run slot/scale + live plan slots |
-| `battery_optimizer_accuracy.json` | Solar-forecast accuracy records |
-| `battery_optimizer_cost_history.json` | 60-day realized-cost history |
-| `battery_optimizer_solar_regime.json` | Solar regime state (EWMA, high/low day counts) |
-
-> The snapshot is **last write wins**: periodic checkpoints that skip planning also record a small skip snapshot and overwrite the previous one. If the export shows "Skipped run", press **Run Optimizer** first, then export.
-
-## Automatic Triggers
-
-The optimizer runs automatically based on:
-
-### Optimizer Re-run Interval
-
-The optimizer re-runs periodically based on the **Optimizer re-run interval** setting (configurable: 15 / 30 / 60 / 120 minutes, default 120).
-
-In addition, a **fixed midnight checkpoint** always runs at **00:01** to re-optimize for the new day.
-
-All periodic runs are **conditional** (`force=False`) — they will skip if the actual battery SoC is within 10% of the planned SoC.
-
-Beyond the polled checkpoints, three event-driven replan triggers run on the battery SoC sensor:
-
-- **Low-SoC watcher** — forces a replan (max once/30 min) when actual SoC drops below `soc_min + 2%` and no charge slot is imminent, letting the SoC safeguard insert a keep-alive charge.
-- **Idle-gap gate** — forces a replan (max once/30 min) when the plan leaves the current slot idle while the grid buys at a price above battery wear cost and the battery has headroom. Re-running with the real (often higher) SoC lets the plan open earlier discharge slots on low-load days.
-- **Divergence watcher** — forces a replan (max once/15 min, independent of the SoC safeguard) when actual SoC deviates more than 5% from the plan's projected slot SoC, catching forecast error and unexpected loads between checkpoints.
-
-### Price Sensor State Change
-
-When the spot price sensor updates (e.g. tomorrow's prices become available), the optimizer checks `tomorrow_valid` or parses the new data. If tomorrow's prices are detected, a **forced** re-optimization runs immediately.
-
-## Emaldo Slot Encoding
-
-The optimizer maps actions to Emaldo override byte values:
-
-| Value | Meaning |
-|---|---|
-| `0` | Idle — battery does nothing |
-| `1–100` | Charge to N% SoC |
-| `128` | No override — follow internal schedule |
-| `129–255` | Discharge down to (256 − value)% SoC — load-matched, covers household load only |
-
-## Example Automations
-
-### Re-optimize when Solcast updates
-
-```yaml
-automation:
-  - alias: "Re-optimize on solar forecast update"
-    trigger:
-      - platform: state
-        entity_id: sensor.solcast_pv_forecast_forecast_today
-    action:
-      - service: battery_optimizer.run_optimizer
-        data:
-          reason: "solcast_update"
-          force: true
-```
-
-### Clear schedule before maintenance
-
-```yaml
-automation:
-  - alias: "Clear battery schedule"
-    trigger:
-      - platform: state
-        entity_id: input_boolean.battery_maintenance
-        to: "on"
-    action:
-      - service: battery_optimizer.clear_schedule
-```
-
-### Dashboard card (ApexCharts)
-
-Requires [apexcharts-card](https://github.com/RomRider/apexcharts-card) from HACS.
-
-#### Optimized Schedule
-
-Shows the optimizer's planned battery schedule for every 15-minute slot as
-uniform-height colored bars. Three states: **Charge** (from grid), **Discharge**,
-and **Idle** (holds battery; excess solar charges naturally during idle).
-
-```yaml
-type: custom:apexcharts-card
-header:
-  title: Optimized Schedule
-  show: true
-  show_states: false
-graph_span: 48h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-apex_config:
-  chart:
-    height: 150px
-    stacked: true
-  plotOptions:
-    bar:
-      columnWidth: "100%"
-  legend:
-    show: true
-  yaxis:
-    - show: false
-      min: 0
-      max: 1.1
-series:
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: Charge
-    type: column
-    color: "#2ecc71"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.state === 'Charge' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: Discharge
-    type: column
-    color: "#e74c3c"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.state === 'Discharge' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: Idle
-    type: column
-    color: "#bdc3c7"
-    opacity: 0.5
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.state === 'Idle' ? 1 : null
-      ]);
-```
-
-- **Green** = charge from grid at cheap rates
-- **Red** = discharge to self-consume (avoid grid purchase)
-- **Gray** = idle — hold battery, excess solar charges naturally
-
-#### Manual Sell Schedule
-
-Shows the forced-sell (price-peak arbitrage) window: **battery**-tier slots
-(service-driven discharge via emaldo manual selling) vs **pv**-tier slots
-(solar surplus released to idle so the inverter auto-exports). Only present
-when forced sell is enabled and a profitable window clears the gate. Otherwise
-`manual_sell` is empty and the chart draws a clean empty (zero) area — the
-zero-fallback point keeps apexcharts-card from hanging on its `Loading...`
-overlay.
-
-```yaml
-type: custom:apexcharts-card
-header:
-  title: Manual Sell Schedule
-  show: true
-  show_states: false
-graph_span: 24h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-chart:
-  height: 120px
-  stacked: true
-plotOptions:
-  bar:
-    columnWidth: "100%"
-legend:
-  show: true
-yaxis:
-  - show: false
-    min: 0
-    max: 1.1
-series:
-  - entity: sensor.battery_optimizer_configuration_manual_sell_schedule
-    name: Battery sell
-    type: column
-    color: "#e67e22"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.manual_sell || [];
-      if (schedule.length === 0) return [[new Date().getTime(), 0]];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'battery' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_configuration_manual_sell_schedule
-    name: PV sell
-    type: column
-    color: "#f1c40f"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.manual_sell || [];
-      if (schedule.length === 0) return [[new Date().getTime(), 0]];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'pv' ? 1 : null
-      ]);
-```
-
-- **Orange** = battery-tier sell (emaldo manual-selling service, wear + round-trip priced in)
-- **Yellow** = PV-tier sell (release-to-idle, inverter auto-exports, no wear)
-- State/attributes: `manual_sell` list (slot, time, `source`, `kwh`, `sell`, `buy`, `profit_est`), `sell_target_kwh`, `sell_revenue`, `sell_profit`, `sources` split
-
-#### Price, SoC & Solar
-
-Shows electricity prices, the planned SoC trajectory, and solar forecast to explain *why*
-the optimizer chose each action.
-
-```yaml
-type: custom:apexcharts-card
-header:
-  title: Total Price, SoC Estimate & Solar Forecast
-  show: true
-  show_states: false
-graph_span: 48h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-yaxis:
-  - id: soc
-    min: 0
-    max: 100
-    apex_config:
-      decimalsInFloat: 0
-      title:
-        text: "SoC %"
-  - id: price
-    opposite: true
-    min: ~0
-    apex_config:
-      decimalsInFloat: 1
-      title:
-        text: "c/kWh"
-  - id: solar
-    show: false
-    min: 0
-    max: 7
-    apex_config:
-      title:
-        text: "kW"
-apex_config:
-  chart:
-    height: 250px
-  legend:
-    show: true
-series:
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: Battery SoC Forecast
-    type: area
-    yaxis_id: soc
-    stroke_width: 2
-    opacity: 0.15
-    color: "#9b59b6"
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      const now = Date.now();
-      return schedule
-        .filter(s => new Date(s.t).getTime() >= now)
-        .map(s => [new Date(s.t).getTime(), s.soc]);
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: Buy Total Cost
-    type: line
-    yaxis_id: price
-    stroke_width: 2
-    color: "#3498db"
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        Math.round(s.buy * 10000) / 100
-      ]);
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: Sell Total Profit
-    type: line
-    yaxis_id: price
-    stroke_width: 2
-    color: "#e67e22"
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        Math.round(s.sell * 10000) / 100
-      ]);
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: Solar Forecast
-    type: area
-    yaxis_id: solar
-    stroke_width: 1
-    opacity: 0.2
-    color: "#f1c40f"
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.solar
-      ]);
-  - entity: sensor.power_store_battery_soc
-    name: Actual SoC History
-    type: line
-    yaxis_id: soc
-    stroke_width: 2
-    color: "#e74c3c"
-    extend_to: false
-    show:
-      in_header: false
-      legend_value: false
-```
-
-#### Realized Grid Cost
-
-Shows the **actual** (not planned) grid cost wave for the day. Two sensors back it:
-
-- `sensor.battery_optimizer_configuration_realized_cost_today` — signed net grid cost realized so far today (€); import spend minus export refund.
-- `sensor.battery_optimizer_configuration_realized_cost_history` — latest 15-minute slot's signed net cost (€), with a `slots` attribute carrying today's per-slot records as JSON.
-
-Both depend on the **Grid import sensor** / **Grid export sensor** config options (cumulative kWh counters). Left empty, they auto-detect the linked Emaldo unit's grid counters (any model). Values accrue per 15-minute slot — the first ~30 minutes after a restart only seeds the counter, then recording begins. The Battery dashboard ships with a `history-graph` card using these two entities.
-
-Both sensors also publish a per-slot breakdown of the day's energy:
-
-| Attribute | Meaning |
-|---|---|
-| `grid_charge_kwh` | Energy that reached the battery from the grid. Measured from the **grid import meter** and attributed to the battery only when the SoC actually rose over the slot — not a sum of planned charge slots. Energy imported in a slot the plan happened to label `idle` is still counted here, which is why this can exceed the planned charge sum. |
-| `idle_drain_kwh` | The battery's own standby draw (`idle_power_kw × 0.25` h per slot). A physical loss that no plan can avoid, so it is reported but deliberately **not** costed into the realized cost total — costing it would penalise every plan for an unavoidable loss. |
-
-**Native `history-graph` (no HACS required):**
-
-```yaml
-type: history-graph
-title: Realized grid cost (EUR)
-hours_to_show: 24
-entities:
-  - entity: sensor.battery_optimizer_configuration_realized_cost_today
-    name: Realized cost today (net)
-  - entity: sensor.battery_optimizer_configuration_realized_cost_history
-    name: Latest 15-min slot net
-```
-
-**ApexCharts — per-slot bars from the `slots` attribute:**
-
-```yaml
-type: custom:apexcharts-card
-header:
-  title: Realized Grid Cost (per 15-min slot)
-  show: true
-graph_span: 24h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-apex_config:
-  chart:
-    height: 200px
-  plotOptions:
-    bar:
-      columnWidth: "100%"
-  legend:
-    show: false
-series:
-  - entity: sensor.battery_optimizer_configuration_realized_cost_history
-    type: column
-    color: "#3498db"
-    data_generator: |
-      const slots = JSON.parse(entity.attributes.slots || "[]");
-      return slots.map(s => [new Date(s.ts).getTime(), s.net]);
-```
-
-Negative bars (refunds, when feed-in exceeds purchase in a slot) plot below zero. Replace the entity IDs with your integration's actual ones if you used a custom config-entry name.
+## Optional Features
+
+Everything below is off (or neutral) by default, so the optimizer only plans with
+the battery until you turn a feature on.
+
+| Feature | Default | What it does |
+|---|---|---|
+| [PV Sell Strategy](#pv-sell-strategy) | Off | Sells morning solar to the grid when exporting pays more than storing, then charges from solar. |
+| [Full-Battery PV Cut](#full-battery-pv-cut) | Off | Turns third-party PV off while the battery is full, to stop Emaldo's top-up attempts and fan starts. |
+| [Forced Sell](#forced-sell-manual-sell-arbitrage) | Off | Sells stored energy (and solar surplus) at price peaks through Emaldo's manual selling. |
+| [Speculative Grid Pre-Charge](#speculative-grid-pre-charge) | Off | Tops up from the grid when energy is cheap, solar looks weak and tomorrow's prices are not yet published. |
+| [Cheap-Price Charging](#cheap-price-charging) | Off | Charges in today's free or nearly free slots before tomorrow's prices are known. |
+| [Solar-Aware Grid Charging](#solar-aware-grid-charging) | `0` (off) | Sizes night grid charging against the solar forecast so solar is not displaced. |
+| [Auto Base Load](#auto-base-load) | Off | Computes the household base load from recorder history instead of a fixed value. |
+| [SoC Guard](#soc-guard) | `0` (off) | Moves the Emaldo discharge floor marker during the day. |
+| [User Schedule Layer](#user-schedule-layer) | No rules | Lets you decide per slot whether the optimizer, Emaldo's AI or a fixed action controls the battery. |
+| SoC floor safeguard | **On** | Keep-alive charge so idle drain never pulls the battery below Min SoC. See [Configuration](#config-flow-fields). |
 
 ## PV Sell Strategy
 
@@ -1324,7 +769,7 @@ features, and the cut is layered on top of the sell-strategy decision.
 
 The window stops at the earliest of: energy target reached (daily budget `forced_sell_max_kwh_pd`, split across tiers), window end (the optimizer's planned re-charge slot — the energy must be buyable back cheaply later today), or the actuator's stop condition. Selling never drops the battery below the SoC floor safeguard. **Intraday only** — no recharge slot left in the remaining day ⇒ no forced selling.
 
-The per-slot plan is exposed on the **Manual Sell Schedule** diagnostic sensor (`manual_sell` attribute: slot, time, `source` `battery`|`pv`, `kwh`, `sell`, `buy`, `profit_est`) plus window totals `sell_target_kwh`, `sell_revenue`, `sell_profit` and a `sources` split. See the [Dashboard card](#manual-sell-schedule).
+The per-slot plan is exposed on the **Manual Sell Schedule** diagnostic sensor (`manual_sell` attribute: slot, time, `source` `battery`|`pv`, `kwh`, `sell`, `buy`, `profit_est`) plus window totals `sell_target_kwh`, `sell_revenue`, `sell_profit` and a `sources` split. See the [Dashboard card](DASHBOARDS.md#manual-sell-schedule).
 
 Battery Optimizer speaks to Emaldo **through its entities** — the same `manual_selling` switch + `manual_selling_target` number (and the `apply_bulk_schedule` service) your own automations can use. The actuator self-stops at the energy target; if the Emaldo device rejects the state change (e.g. its own selling-protection setting), the switch logs an error and the battery simply idles — no damage path.
 
@@ -1460,496 +905,351 @@ past it: the optimizer buys nothing for an unknown tomorrow, even at a zero pric
 | Cheap-price threshold | half of the pre-charge price ceiling (0.035 €/kWh in a EUR install) | Charge when the effective buy price is at or below this. |
 | Only while tomorrow's prices are unknown | On | Off makes the rule act on known-tomorrow days too. |
 
----
+## Price Sensor Format
 
-#### Dashboard chart — Third-Party PV Schedule
-
-Requires [apexcharts-card](https://github.com/RomRider/apexcharts-card) from HACS.
-
-Shows three states per 15-minute slot over 48 hours:
-- **Green** (`PV → Battery`): solar production present, PV switch ON — charging battery
-- **Orange** (`PV → Grid`): solar production present, PV switch OFF — selling to grid
-- **Grey** (`No Solar`): solar ≤ 0.05 kW — night or overcast
+The integration reads the `data` attribute from your spot price sensor. It expects a list of objects with `start`, `end`, and `price` keys at 15-minute resolution:
 
 ```yaml
-type: custom:apexcharts-card
-header:
-  title: Third-Party PV Schedule
-  show: true
-  show_states: false
-graph_span: 48h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-apex_config:
-  chart:
-    height: 150px
-    stacked: true
-  plotOptions:
-    bar:
-      columnWidth: "100%"
-  legend:
-    show: true
-  yaxis:
-    - show: false
-      min: 0
-      max: 1.1
-series:
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: PV → Battery
-    type: column
-    color: "#2ecc71"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.solar > 0.05 && !s.pv_sell ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: PV → Grid
-    type: column
-    color: "#f39c12"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.solar > 0.05 && s.pv_sell ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_schedule_chart
-    name: No Solar
-    type: column
-    color: "#bdc3c7"
-    opacity: 0.3
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.solar <= 0.05 ? 1 : null
-      ]);
+data:
+  - start: "2026-03-19 00:00:00"
+    end: "2026-03-19 00:15:00"
+    price: 1.23
+  - start: "2026-03-19 00:15:00"
+    end: "2026-03-19 00:30:00"
+    price: 1.25
+  # ... 96 entries per day
 ```
 
----
+**Unit detection:** If the sensor's `unit_of_measurement` contains `snt`, `cent`, or `c/kWh`, prices are automatically divided by 100 to convert to €/kWh.
 
-#### Dashboard chart — Internal Schedule
+The sensor may include both today's and tomorrow's data in the same list — entries are split by date automatically.
 
-Shows the battery's **internal AI schedule** — what the Emaldo device originally planned *before* the optimizer overrides it. Useful for comparing the optimizer's decisions against the device's own strategy.
+**Supported integrations:**
+- Finnish electricity price integrations producing 15-min `data` attribute (tested)
+- Any custom sensor following the above format
 
-Requires [apexcharts-card](https://github.com/RomRider/apexcharts-card) from HACS.
+> **Note:** The classic Nordpool integration format with `today`/`tomorrow` hourly attributes is also supported — if 24 hourly values are given, each is expanded to 4 × 15-minute slots.
+
+## Sensors
+
+The integration creates 26 sensor entities:
+
+| Entity | Type | Description | Attributes |
+|---|---|---|---|
+| **Optimizer Status** | sensor | Current state: `idle`, `active`, or `scheduled` | `reason`, `charge_slots`, `discharge_slots`, `idle_slots`, `safeguard_slots`, `soc_guard_marker`, `balancing_active` |
+| **Last Optimization** | sensor | Timestamp of the last optimizer run | — |
+| **Current Slot Action** | sensor | What the battery is doing right now: `charge`, `discharge`, `idle`, `none`, `unknown` | `slot_index`, `slot_value`, `buy_price`, `sell_price`, `solar_kw`, `soc_after` |
+| **Rest of Day Estimated Savings** | monetary | Estimated profit/savings for the rest of today (€), **net of battery wear** (`total_profit − wear_cost_total`) | `gross_savings`, `wear_cost`, `cycled_kwh` |
+| **Rest of Day Baseline Cost** | monetary | Estimated cost for rest of today with **no battery** (€). Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
+| **Rest of Day Emaldo Cost** | monetary | Estimated cost for rest of today following the Emaldo device's own AI schedule (€), netted for its own cycles. Models third-party-PV behavior: with PV enabled surplus solar charges the battery in *any* mode (grid only tops up in charge-mode slots); with PV off solar is exported and the house draws the full base load | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
+| **Rest of Day Optimizer Cost** | monetary | Estimated cost for rest of today following the optimizer's plan (€). Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
+| **Tomorrow Estimated Savings** | monetary | Estimated profit/savings for tomorrow's schedule (€), net of battery wear | — |
+| **Tomorrow Baseline Cost** | monetary | Estimated cost for tomorrow with **no battery** (€). Solar self-consumes first: only the net deficit is imported and only the net surplus exported — the same pricing convention as the internal plan and the optimizer plan, so the three are directly comparable | `import_cost`, `export_revenue`, `import_kwh`, `export_kwh`, `import_energy`, `import_transfer`, `import_tax`, `import_commission`, `export_energy`, `export_commission`, `remaining_slots` |
+| **Tomorrow Emaldo Cost** | monetary | Estimated cost for tomorrow following the Emaldo device's own AI schedule (€), netted for its own cycles | `emaldo_grid_cost`, `emaldo_wear_cost`, `emaldo_cycled_kwh`, `emaldo_import_kwh`, `emaldo_export_kwh`, `emaldo_energy`, `emaldo_transfer`, `emaldo_tax`, `emaldo_commission`, `emaldo_export_energy`, `emaldo_export_commission` |
+| **Tomorrow Optimizer Cost** | monetary | Estimated cost for tomorrow following the optimizer's plan (€). Equals `baseline_cost − net_profit` (`grid_cost + wear_cost`) | `grid_cost`, `wear_cost`, `cycled_kwh`, `grid_import_kwh`, `grid_export_kwh`, `grid_energy`, `grid_transfer`, `grid_tax`, `grid_commission`, `grid_export_energy`, `grid_export_commission` |
+| **Schedule Chart** | diagnostic | Summary string (e.g. `5C 8D 83I`) with full schedule in attributes | `schedule` (list of 96–192 slots), `total_profit`, `baseline_cost`, `activated_time`, `soc_guard_marker`, `soc_history`, `enforcement` (push and device read-back bookkeeping: `last_push_at`, `last_push_ok_at`, `push_fail_streak`, `confirmed_at`, `lost_at`, `repush_count`, `last_reassert_reason` — alarm on `lost_at` advancing or `repush_count` growing; `plan_source` on the Emaldo side cannot serve as this signal because it keeps the last override read-back) |
+| **Manual Sell Schedule** | diagnostic | Forced-sell (price-peak arbitrage) plan window. Summary e.g. `3 slots · 5.2 kWh (battery 4.5 · pv 0.7)`; only present when forced sell is enabled and a profitable window exists | `manual_sell` (per-slot window), `sell_target_kwh`, `sell_revenue`, `sell_profit`, `sources` (`battery`/`pv` slot counts) |
+| **Emaldo Schedule** | diagnostic | Summary string (e.g. `79C 84D 29I`) with Emaldo's internal schedule in attributes. Shows what the battery's own AI planned *before* the optimizer overrides it. | `schedule` (list of 96–192 slots with `mode`, `state`, `buy`, `sell`, `solar`) |
+| **Auto Base Load** | diagnostic | The base load value (kW) currently used by the optimizer | — |
+| **Plan Accuracy** | diagnostic | Signed discharge error in kWh since last optimizer run (positive = more discharge than planned, negative = less) | `elapsed_slots`, `planned_discharge_kwh`, `planned_charge_kwh`, `planned_solar_kwh`, `actual_discharge_kwh`, `discharge_error_kwh`, `actual_charge_kwh`, `charge_error_kwh`, `actual_solar_kwh`, `solar_error_kwh`, `last_run`, `accuracy_history` (rolling summary, persisted to `battery_optimizer_accuracy.json`) |
+| **Solar Regime** | diagnostic | Durable no-refill regime gate: `engaged`, `not_engaged`, or `unknown` (before the first run). Engaged = winter/snow regime active → discharge must beat the cheapest known future grid recharge (see [Solar Regime](#solar-regime)) | `ewma`, `forecast_fraction`, `low_days`, `high_days`, `last_updated`, `band_kwh`, `engage_threshold`, `disengage_threshold`, `debounce_days` |
+| **Solar Balance** | diagnostic | Average daily solar production (kWh) over the trailing 7 days from the accuracy records (`unknown` before 5 sampled days). Context for "is the home a net importer/exporter?" — display only, never gates planning | `daily_base_load_kwh`, `self_sufficiency` (<1 = net importer), `battery_days`, `usable_band_kwh`, `days_sampled`, `window_start`, `window_end`, `solar_source` |
+| **User Schedule** | diagnostic | Effective user rule overlay on the plan: slots a rule governs carry `source: user`, untouched slots carry `source: optimizer`. Full 48 h window (192 slots) so the chart aligns with the other schedule charts. | `schedule` (list of up to 192 slots with `source`, `soc_target`, `pv_sell`, `pv_source`) |
+| **Realized Cost History** | none (currency, signed) | Actual billed-minus-refunded grid cost for the latest 15-min slot (€), signed (negative = refund). Derived from import/export energy counters, priced with the last optimizer run's buy/sell vectors — *real* money, not the plan. Plot this entity's history to see the daily cost wave. | `slots` (today's per-slot records as JSON for an ApexCharts card), `today_net`, `today_buy`, `today_sell`, `slot`, `buy_price`, `sell_price`, `import_kwh`, `export_kwh` |
+| **Realized Cost Today** | none (currency, signed) | Signed net grid cost realized so far today (€) — import spend minus export refund. Survives recorder pruning via a 60-day JSON sidecar. | `buy_total`, `sell_total`, `import_kwh`, `export_kwh` |
+| **VAT Multiplier** | diagnostic | The VAT multiplier in use | — |
+| **Grid Transfer Fee** | diagnostic | The grid transfer fee in use (currency/kWh) | — |
+| **Feed-in Sales Commission** | diagnostic | The sales commission in use (currency/kWh) | — |
+| **Battery Wear Cost** | diagnostic | The battery wear cost in use (currency/kWh) | — |
+| **Active Currency** | diagnostic | The currency all money values are in | `source` (which input decided the currency), `user_override` and the other raw inputs |
+
+### Schedule Chart Attribute Format
+
+The `schedule` attribute on the Schedule Chart sensor contains the plan for today (96 slots) plus tomorrow when prices are available (up to 192 slots):
+
+```json
+[
+  {
+    "slot": 0,
+    "time": "00:00",
+    "t": "2026-08-18T00:00:00+03:00",
+    "day": 0,
+    "action": "idle",
+    "state": "Idle",
+    "target_soc": null,
+    "value": 0,
+    "buy": 0.3078,
+    "sell": 0.0003,
+    "solar": 0.0,
+    "soc": 20.0,
+    "profit": 0.0,
+    "export_kwh": 0.0,
+    "pv_sell": false
+  },
+  {
+    "slot": 22,
+    "time": "05:30",
+    "t": "2026-08-19T05:30:00+03:00",
+    "day": 1,
+    "action": "idle",
+    "state": "Idle",
+    "target_soc": null,
+    "value": 0,
+    "buy": 0.1415,
+    "sell": 0.0479,
+    "solar": 0.844,
+    "soc": 70.3,
+    "profit": 0.0,
+    "export_kwh": 0.0,
+    "pv_sell": true
+  },
+  {
+    "slot": 32,
+    "time": "08:00",
+    "t": "2026-08-18T08:00:00+03:00",
+    "day": 0,
+    "action": "charge",
+    "state": "Charge",
+    "target_soc": 100,
+    "value": 100,
+    "buy": 0.0528,
+    "sell": 0.0003,
+    "solar": 2.5,
+    "soc": 45.0,
+    "profit": -0.0132,
+    "export_kwh": 0.0,
+    "pv_sell": false
+  },
+  ...
+]
+```
+
+When tomorrow's prices are available, the list extends to 192 entries. Each entry has `day: 0` (today) or `day: 1` (tomorrow). The `slot` field is 0–95 within each day.
+
+**`pv_sell`** — `true` means the third-party PV switch is planned to be OFF for this slot — solar energy is exported to the grid at spot price rather than charging the battery. Always `false` when the PV sell strategy switch is disabled, solar is below 0.1 kW, or the slot's sell price does not beat the stored value of that kWh (cheapest future discharge buy discounted by round-trip efficiency and `pv_sell_margin`, plus the `pv_sell_min_price_spread` floor).
+
+The `activated_time` attribute shows the time window that was sent to the battery as override commands, e.g. `"Today 14:15–23:45 + Tomorrow 00:00–06:30"`. This indicates how far forward the schedule has been activated on the battery hardware. The Emaldo E2E override uses a rolling 24-hour window: a single 96-slot push covers today's remaining slots plus (when tomorrow's prices are available) tomorrow's early slots.
+
+This can be used with HA dashboard cards (e.g. ApexCharts) to visualize the schedule.
+
+## Switches
+
+The integration creates 2 switch entities, plus one per user schedule rule (see [Pause / Resume a rule](#pause--resume-a-rule)):
+
+| Entity | Description |
+|---|---|
+| **PV Sell Strategy** | Enable/disable the PV sell strategy at runtime. When ON, the optimizer plans solar slots where third-party PV is disabled so solar is exported to grid at spot price. When OFF, solar is always used to charge the battery. Toggling triggers an immediate optimizer re-run and re-schedules PV switch transitions for the rest of the day. State persists across HA restarts. |
+| **Emaldo Control** | Enable/disable battery control via the Emaldo integration. When ON (default), the optimizer can push schedules to the battery via `apply_bulk_schedule`. When OFF, the optimizer runs and computes the schedule but does not send any commands to Emaldo — useful for testing, debugging, or running in "dry-run" mode. State persists across HA restarts. |
+
+## Buttons
+
+The integration creates 3 button entities:
+
+| Entity | Description |
+|---|---|
+| **Run Optimizer** | Manually trigger an optimization run. Equivalent to calling `battery_optimizer.run_optimizer` with `reason: manual_button, force: true`. |
+| **Clear Schedule** | Remove all battery override slots, reverting the battery to its internal (built-in) schedule. Equivalent to `battery_optimizer.clear_schedule`. |
+| **Export Plan Analysis** | Render the last optimizer run snapshot (inputs, plan, gates/budget) to `battery_optimizer_analysis.md` in the config directory. For debugging/game-forensics of the schedule chart. Equivalent to `battery_optimizer.export_plan_analysis`. |
+
+## Services
+
+### `battery_optimizer.run_optimizer`
+
+Manually trigger an optimization run.
+
+| Parameter | Type | Default | Description |
+|---|---|---|---|
+| `reason` | string | `manual` | Tag for logging why this run was triggered |
+| `force` | boolean | `true` | If `false`, skip optimization when SoC deviation is small |
+
+**Example automation:**
+```yaml
+service: battery_optimizer.run_optimizer
+data:
+  reason: "evening_recheck"
+  force: true
+```
+
+### `battery_optimizer.clear_schedule`
+
+Remove all battery override slots, reverting the battery to its internal (built-in) schedule. Calls `emaldo.reset_to_internal` under the hood.
 
 ```yaml
-type: custom:apexcharts-card
-header:
-  title: Internal Schedule
-  show: true
-  show_states: false
-graph_span: 48h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-apex_config:
-  chart:
-    height: 150px
-    stacked: true
-  plotOptions:
-    bar:
-      columnWidth: "100%"
-  legend:
-    show: true
-  yaxis:
-    - show: false
-      min: 0
-      max: 1.1
-series:
-  - entity: sensor.battery_optimizer_emaldo_schedule_chart
-    name: Charge
-    type: column
-    color: "#2ecc71"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.state === 'Charge' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_emaldo_schedule_chart
-    name: Discharge
-    type: column
-    color: "#e74c3c"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.state === 'Discharge' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_emaldo_schedule_chart
-    name: Idle
-    type: column
-    color: "#bdc3c7"
-    opacity: 0.5
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.state === 'Idle' ? 1 : null
-      ]);
+service: battery_optimizer.clear_schedule
 ```
 
-- **Green** = device AI plans to charge
-- **Red** = device AI plans to discharge
-- **Gray** = device AI plans idle
+### `battery_optimizer.export_plan_analysis`
 
-**48-hour window.** The chart covers today *and* tomorrow (`graph_span: 48h`), but
-only as far as the device's own schedule reaches. Emaldo's backend returns 96 or 192
-15-minute slots; when it returns **96**, tomorrow has no data and the second half of
-the card stays empty. The sensor never pads a missing day, because a fabricated idle
-day would misreport what the device actually planned.
-
-Check the three count attributes to see which case you are in:
-
-| Attribute | Meaning |
-| --- | --- |
-| `emaldo_slots` | Total slots in the chart (today + tomorrow) |
-| `emaldo_slots_today` | Slots received for today (normally 96) |
-| `emaldo_slots_tomorrow` | Slots received for tomorrow — `0` means the device sent a one-day plan |
-
-If `emaldo_slots_tomorrow` is `0`, an empty tomorrow is an **upstream** condition
-(the Emaldo backend returned only today), not a chart bug.
-
-Compare this chart side-by-side with the "Optimized Schedule" chart to see where the optimizer overrides the internal schedule.
-
-#### Dashboard chart — Schedule Source
-
-Shows which slots are governed by the device's internal AI plan, the optimizer's overrides, and user schedule rules. The first two series read the live device schedule (`sensor.power_store_schedule_chart`): each slot's `source` field is either `internal` (device AI plan, pre-override) or `override` (pushed by the optimizer). The user rule layer reads `sensor.battery_optimizer_user_schedule_chart` (`source: 'user'`) and stacks on top. `yaxis.max` is `2.2` because an optimizer override slot with an active user rule stacks to full height.
-
-- **Gray** = device AI plan slot (source: `internal`)
-- **Blue** = optimizer override slot (source: `override`)
-- **Orange** = user schedule rule slot (source: `user`, from `battery_optimizer_user_schedule_chart`)
+Render the last optimizer run snapshot to `battery_optimizer_analysis.md` in the config directory. Takes no parameters. The file captures the inputs (prices, solar, SoC input path), the chosen plan per slot (action / buy / sell / SoC / profit), the decision trail (floor recovery, SoC cutover, starvation/sell gates), and the outcome — for debugging why the schedule chart chose what it did. No snapshot yet (no run since restart) → logs a warning and writes nothing.
 
 ```yaml
-type: custom:apexcharts-card
-header:
-  title: Schedule Source
-  show: true
-  show_states: false
-graph_span: 48h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-apex_config:
-  chart:
-    height: 150px
-    stacked: true
-  plotOptions:
-    bar:
-      columnWidth: "100%"
-  legend:
-    show: true
-  yaxis:
-    - show: false
-      min: 0
-      max: 2.2
-series:
-  - entity: sensor.power_store_schedule_chart
-    name: Internal
-    type: column
-    color: "#95a5a6"
-    opacity: 0.5
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'internal' ? 1 : null
-      ]);
-  - entity: sensor.power_store_schedule_chart
-    name: Optimizer
-    type: column
-    color: "#3498db"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'override' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_user_schedule_chart
-    name: User Rule
-    type: column
-    color: "#f39c12"
-    opacity: 1.0
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'user' ? 1 : null
-      ]);
+service: battery_optimizer.export_plan_analysis
 ```
 
-#### Dashboard chart — User Schedule
+### Collecting the analysis report
 
-Shows the slots governed by persistent user schedule rules, read from
-`sensor.battery_optimizer_user_schedule_chart`. Each slot's `source`
-field is `user` where a rule applies and `optimizer` elsewhere; this
-chart draws only the `user` slots, colored by the rule's action. The
-sensor spans 48 h (today + tomorrow) so the bars align with the other
-schedule charts.
+The report is a plain markdown file written to your Home Assistant **config directory** as
+`<config>/battery_optimizer_analysis.md` (on HA OS: `/config/battery_optimizer_analysis.md`).
 
-- **Green** = charge rule (e.g. `charge@80`)
-- **Red** = discharge rule (e.g. `discharge@40`)
-- **Orange** = idle rule
+1. **Trigger it** — either press the **Export Plan Analysis** button on the Battery Optimizer device card, or call `battery_optimizer.export_plan_analysis` (no parameters). Exporting right after pressing **Run Optimizer** gives the freshest plan.
+2. **Open the file** — any of:
+   - **File editor** or **Studio Code Server** add-on: open `battery_optimizer_analysis.md` in the config root.
+   - **Samba share**: `\\<ha-host>\config\battery_optimizer_analysis.md`.
+   - Terminal: `cat /config/battery_optimizer_analysis.md`.
+3. **Read it** — the file is written for humans *and* LLMs: cost breakdown (baseline vs optimizer vs the Emaldo internal-plan benchmark), decision trace (gates/budgets), per-slot plan, and an "AI evaluation" section. Paste the whole file into an LLM chat to get a plan-quality review.
+
+The coordinator also keeps companion sidecar JSONs in the same directory — copy them along if you want raw data:
+
+| File | Content |
+|---|---|
+| `battery_optimizer_run_snapshot.json` | Full machine-readable snapshot of the last run (prices, solar, plan, trace, outcome) |
+| `battery_optimizer_runtime.json` | Last-run slot/scale + live plan slots |
+| `battery_optimizer_accuracy.json` | Solar-forecast accuracy records |
+| `battery_optimizer_cost_history.json` | 60-day realized-cost history |
+| `battery_optimizer_solar_regime.json` | Solar regime state (EWMA, high/low day counts) |
+
+> The snapshot is **last write wins**: periodic checkpoints that skip planning also record a small skip snapshot and overwrite the previous one. If the export shows "Skipped run", press **Run Optimizer** first, then export.
+
+## Automatic Triggers
+
+The optimizer runs automatically based on:
+
+### Optimizer Re-run Interval
+
+The optimizer re-runs periodically based on the **Optimizer re-run interval** setting (configurable: 15 / 30 / 60 / 120 minutes, default 120).
+
+In addition, a **fixed midnight checkpoint** always runs at **00:01** to re-optimize for the new day.
+
+All periodic runs are **conditional** (`force=False`) — they will skip if the actual battery SoC is within 10% of the planned SoC.
+
+Beyond the polled checkpoints, three event-driven replan triggers run on the battery SoC sensor:
+
+- **Low-SoC watcher** — forces a replan (max once/30 min) when actual SoC drops below `soc_min + 2%` and no charge slot is imminent, letting the SoC safeguard insert a keep-alive charge.
+- **Idle-gap gate** — forces a replan (max once/30 min) when the plan leaves the current slot idle while the grid buys at a price above battery wear cost and the battery has headroom. Re-running with the real (often higher) SoC lets the plan open earlier discharge slots on low-load days.
+- **Divergence watcher** — forces a replan (max once/15 min, independent of the SoC safeguard) when actual SoC deviates more than 5% from the plan's projected slot SoC, catching forecast error and unexpected loads between checkpoints.
+
+### Price Sensor State Change
+
+When the spot price sensor updates (e.g. tomorrow's prices become available), the optimizer checks `tomorrow_valid` or parses the new data. If tomorrow's prices are detected, a **forced** re-optimization runs immediately.
+
+## Emaldo Slot Encoding
+
+The optimizer maps actions to Emaldo override byte values:
+
+| Value | Meaning |
+|---|---|
+| `0` | Idle — battery does nothing |
+| `1–100` | Charge to N% SoC |
+| `128` | No override — follow internal schedule |
+| `129–255` | Discharge down to (256 − value)% SoC — load-matched, covers household load only |
+
+## Example Automations
+
+### Re-optimize when Solcast updates
 
 ```yaml
-type: custom:apexcharts-card
-header:
-  title: User Schedule
-  show: true
-  show_states: false
-graph_span: 48h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-apex_config:
-  chart:
-    height: 150px
-    stacked: true
-  plotOptions:
-    bar:
-      columnWidth: "100%"
-  legend:
-    show: true
-  yaxis:
-    - show: false
-      min: 0
-      max: 1.1
-series:
-  - entity: sensor.battery_optimizer_user_schedule_chart
-    name: Charge
-    type: column
-    color: "#2ecc71"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'user' && s.state === 'Charge' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_user_schedule_chart
-    name: Discharge
-    type: column
-    color: "#e74c3c"
-    opacity: 0.9
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'user' && s.state === 'Discharge' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_user_schedule_chart
-    name: Idle
-    type: column
-    color: "#f39c12"
-    opacity: 1.0
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'user' && s.state === 'Idle' ? 1 : null
-      ]);
+automation:
+  - alias: "Re-optimize on solar forecast update"
+    trigger:
+      - platform: state
+        entity_id: sensor.solcast_pv_forecast_forecast_today
+    action:
+      - service: battery_optimizer.run_optimizer
+        data:
+          reason: "solcast_update"
+          force: true
 ```
 
-Compare this chart side-by-side with the "Schedule Source" chart to see
-where user rules override the optimizer plan.
-
-#### Dashboard chart — Active Schedule (AI vs Optimizer)
-
-Shows what the device will actually execute — the live device schedule combining the internal AI plan with the optimizer's overrides. Each slot is colored by **mode** (charge/discharge/idle) and shaded by **source**: muted bars are device AI plan slots, vivid bars are optimizer override slots, and an orange top layer marks slots governed by a user schedule rule. `yaxis.max` is `3.2` because an optimizer override slot with an active user rule stacks to full height.
-
-- **Green** = charge
-- **Red** = discharge
-- **Gray** = idle
-- Muted (≈50% opacity) = device AI plan (source: `internal`)
-- Vivid (full opacity) = optimizer override (source: `override`)
-- Full-height bar = both sources active in the slot; half-height = one source only
-- **Orange** = user schedule rule slot (source: `user`, from `sensor.battery_optimizer_user_schedule`)
+### Clear schedule before maintenance
 
 ```yaml
-type: custom:apexcharts-card
-header:
-  title: Active Schedule (AI vs Optimizer)
-  show: true
-  show_states: false
-graph_span: 48h
-span:
-  start: day
-now:
-  show: true
-  label: Now
-  color: red
-apex_config:
-  chart:
-    height: 220px
-    stacked: true
-  plotOptions:
-    bar:
-      columnWidth: "100%"
-  legend:
-    show: true
-  yaxis:
-    - show: false
-      min: 0
-      max: 3.2
-series:
-  - entity: sensor.power_store_schedule_chart
-    name: AI Charge
-    type: column
-    color: "#27ae60"
-    opacity: 0.5
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'internal' && s.state === 'Charge' ? 1 : null
-      ]);
-  - entity: sensor.power_store_schedule_chart
-    name: AI Discharge
-    type: column
-    color: "#c0392b"
-    opacity: 0.5
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'internal' && s.state === 'Discharge' ? 1 : null
-      ]);
-  - entity: sensor.power_store_schedule_chart
-    name: AI Idle
-    type: column
-    color: "#bdc3c7"
-    opacity: 0.4
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'internal' && s.state === 'Idle' ? 1 : null
-      ]);
-  - entity: sensor.power_store_schedule_chart
-    name: Optimizer Charge
-    type: column
-    color: "#2ecc71"
-    opacity: 1.0
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'override' && s.state === 'Charge' ? 1 : null
-      ]);
-  - entity: sensor.power_store_schedule_chart
-    name: Optimizer Discharge
-    type: column
-    color: "#e74c3c"
-    opacity: 1.0
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'override' && s.state === 'Discharge' ? 1 : null
-      ]);
-  - entity: sensor.power_store_schedule_chart
-    name: Optimizer Idle
-    type: column
-    color: "#95a5a6"
-    opacity: 1.0
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [
-        new Date(s.t).getTime(),
-        s.source === 'override' && s.state === 'Idle' ? 1 : null
-      ]);
-  - entity: sensor.battery_optimizer_user_schedule
-    name: User Rule
-    type: column
-    color: "#f39c12"
-    opacity: 1.0
-    stroke_width: 0
-    show:
-      in_header: false
-      legend_value: false
-    data_generator: |
-      const schedule = entity.attributes.schedule || [];
-      return schedule.map(s => [new Date(s.t).getTime(), s.source === 'user' ? 1 : 0]);
+automation:
+  - alias: "Clear battery schedule"
+    trigger:
+      - platform: state
+        entity_id: input_boolean.battery_maintenance
+        to: "on"
+    action:
+      - service: battery_optimizer.clear_schedule
 ```
 
-> **Entity name:** this example uses `sensor.battery_optimizer_user_schedule`. After deploying a component build that registers the renamed sensor, swap to `sensor.battery_optimizer_user_schedule_chart` in this series (and in the "User Schedule" / "Schedule Source" examples).
+## Dashboard
 
----
+Ready-made [ApexCharts](https://github.com/RomRider/apexcharts-card) cards, with the YAML and an explanation of each, are in [DASHBOARDS.md](DASHBOARDS.md):
+
+- [Optimized Schedule](DASHBOARDS.md#optimized-schedule)
+- [Manual Sell Schedule](DASHBOARDS.md#manual-sell-schedule)
+- [Price, SoC & Solar](DASHBOARDS.md#price-soc--solar)
+- [Realized Grid Cost](DASHBOARDS.md#realized-grid-cost)
+- [Third-Party PV Schedule](DASHBOARDS.md#third-party-pv-schedule)
+- [Internal Schedule](DASHBOARDS.md#internal-schedule)
+- [Schedule Source](DASHBOARDS.md#schedule-source)
+- [User Schedule](DASHBOARDS.md#user-schedule)
+- [Active Schedule (AI vs Optimizer)](DASHBOARDS.md#active-schedule-ai-vs-optimizer)
+
+The `schedule` attribute these charts read is described in [Schedule Chart Attribute Format](#schedule-chart-attribute-format).
+
+## FAQ
+
+### Why does the battery sit idle while the house buys from the grid?
+
+Idle is usually a deliberate choice. When little energy is left above
+**Min SoC + SoC recovery buffer**, the optimizer saves it for the most expensive
+slots later in the day instead of spending it now; cycling the last kWh for a
+small price difference does not cover the efficiency losses and wear. Lower
+**Min SoC**, the buffer or **Battery wear cost** if you want the battery to work
+more, at the cost of a thinner margin. The **Export Plan Analysis** button shows
+the reasoning behind the last plan.
+
+### A discharge slot is planned, but the battery does not discharge. Why?
+
+Each discharge slot is sent as "discharge down to X %", where X is the SoC the
+plan expects after that slot. When the real SoC is already at or below X (for
+example because the solar forecast was too optimistic), the battery stops and the
+grid covers the house, while the dashboard still shows `discharge`. This protects
+the energy planned for the evening peak. If it happens often, the forecast needs
+calibrating: see **Solar forecast scale** and the solar error keys of
+[Plan Accuracy](#plan-accuracy).
+
+### Do Max charge power and Max discharge power control the inverter?
+
+No. They are planning limits. The optimizer sends "charge to X %" or
+"discharge to X %" per slot, and Emaldo decides the actual power. Discharge is
+load-matched, so the battery never covers more than the house load and never
+exports while discharging. Set the values close to what the inverter really
+delivers, because they decide how many slots the plan needs. The optimizer does
+not know your main fuse: limit the power in the Emaldo app if you need to.
+
+### Why does the plan only cover today?
+
+Next-day prices are published around 13:00 CET. Until then the plan ends at
+midnight and the Schedule Chart has 96 slots; after the publish the optimizer
+re-runs and plans tomorrow as well (up to 192 slots). See
+[Speculative Grid Pre-Charge](#speculative-grid-pre-charge) and
+[Cheap-Price Charging](#cheap-price-charging) for what happens before the publish.
+
+### Plan Accuracy is close to zero all the time. Is the plan perfect?
+
+Not necessarily. The state covers only the slots since the last optimizer run,
+often a single 15-minute slot, so it is small by nature. To judge the plan over
+days, look at the `accuracy_history` attribute, especially the solar error, which
+shows whether the forecast is biased.
+
+### Realized Cost Today is negative. What does that mean?
+
+The Realized Cost sensors use the whole-house import and export meters, so they
+show what the house paid the grid, not what the battery earned. A negative value
+means the house was paid more for export than it spent on import that day,
+usually from solar export.
+
+### Is forced selling worth turning on?
+
+Often the gain is small. The buy price carries VAT, transfer fee and taxes, while
+the sell price is spot minus commission, so covering your own load is almost
+always worth more than selling. The profit gate is
+`sell × η_rt − wear − replacement buy`, so energy bought back later costs part of
+the gain. Forced selling pays mainly on days with a full battery and a very high
+price peak. See [Forced Sell](#forced-sell-manual-sell-arbitrage).
 
 ## Troubleshooting
 
@@ -1972,28 +1272,66 @@ The Emaldo integration is not loaded or its services haven't registered yet. The
 - Verify checkpoint times are in the future (optimizer only plans from the current slot onward).
 - Try a manual run: **Developer Tools → Services → `battery_optimizer.run_optimizer`**.
 
+### The battery charges from the grid in short bursts at a fixed SoC
+
+Symptom: one- to two-minute grid charges at full power, always at the same SoC,
+also during idle or discharge slots, and at any price. Cause: the **Peak Shaving →
+Fixed Peak Reserve** setting in the Emaldo app. It is separate from the AI Smart
+reserve, and an optimizer override does not stop it. The battery keeps its SoC
+above that level, so the usable range is smaller than the optimizer plans for, and
+plans then fall short at night. Turn Peak Shaving off in the Emaldo app (Home →
+Realtime Power card → icon at the top right), or set Min SoC at or above the
+reserve.
+
+### AI Smart reserve or Emergency reserve changes by itself
+
+The two reserves are the high and low markers in the same override frame as the
+96 slots. Battery Optimizer writes the **low marker** (AI Emergency reserve) with
+every push that has discharge slots: **Battery Range low marker** if it is set,
+otherwise **Min SoC**. An automation of your own that holds Emergency reserve at
+another value will fight it; set **Battery Range low marker** instead. Reserves
+that jump to other values at fixed times come from the Emaldo side, not from Home
+Assistant (see [ha-emaldo#72](https://github.com/wertigpar/ha-emaldo/issues/72)).
+When you set them by hand, change one slider, wait until the new value shows in
+Home Assistant, then change the other, and run the optimizer afterwards.
+
+### The Emaldo app and Home Assistant log each other out
+
+Emaldo allows one session per account. Give the phone app a second Emaldo account
+that shares the home, and keep the original account for Home Assistant.
+
 ## Architecture
 
 ```
 battery_optimizer/
 ├── __init__.py          # HA entry setup, platform forwarding (sensor + button + switch)
+├── battery_range.py     # Battery Range (Emaldo slider) and contract-reserve helpers
 ├── brand/               # Logos + icons (HACS branding)
 ├── button.py            # Run Optimizer + Clear Schedule + Export Plan Analysis buttons
 ├── config_flow.py       # UI config + options flow + user schedule rule subentries
 ├── const.py             # All constants, defaults, slot encoding
 ├── coordinator.py       # Data gathering, trigger management, Emaldo push, PV strategy, run snapshots
+├── cost_history.py      # Realized grid cost history helpers
+├── emaldo_solar.py      # Emaldo-native solar forecast (schedule_chart solar field)
 ├── manifest.json        # Integration metadata
+├── marker_io.py         # Atomic JSON file I/O for restart markers
+├── money.py             # Locale-aware money helpers (currency, defaults)
 ├── optimizer.py         # Greedy solver — core optimization algorithm + PV sell planner
+├── optional_value.py    # Helpers for optional form values
 ├── plan_export.py       # Pure renderer: run snapshot -> markdown analysis report
+├── push_state.py        # Override push bookkeeping and re-assertion decisions
 ├── rules.py             # User schedule rule models, validation, precedence resolution
 ├── runtime_state.py     # Persisted runtime state (rule sources, PV sources, winners)
-├── sensor.py            # 18 sensor entities
+├── sale_state.py        # Forced-sell restart marker and recovery decision
+├── sensor.py            # 26 sensor entities
 ├── services.py          # run_optimizer + clear_schedule + export_plan_analysis services
 ├── services.yaml        # Service descriptions for UI
 ├── solar_actual.py      # Actual solar reading (Emaldo-internal vs external counter)
+├── solar_balance.py     # Solar balance from the accuracy records
+├── solar_regime.py      # Solar regime: durable no-refill detector
 ├── solar_scale.py       # Solar forecast auto-tune (EWMA scaling from accuracy history)
-├── switch.py            # PvStrategySwitch + EmaldoControlEnableSwitch — PV sell strategy + Emaldo control toggles
 ├── strings.json         # Translation strings
+├── switch.py            # PV sell strategy + Emaldo control toggles, one enable switch per user rule
 └── translations/        # Localized strings (da, en, fi, nb, sv)
 ```
 
@@ -2005,4 +1343,3 @@ Full release history: [CHANGES.md](CHANGES.md).
 
 - **Issues & feature requests:** [GitHub Issues](https://github.com/wertigpar/ha-battery-optimizer/issues)
 - **Repository:** [github.com/wertigpar/ha-battery-optimizer](https://github.com/wertigpar/ha-battery-optimizer)
-
