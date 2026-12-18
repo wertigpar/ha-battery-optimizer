@@ -59,6 +59,12 @@ CONF_PV_CUT_RESUME_SOC = "pv_cut_resume_soc"
 
 CONF_GRID_IMPORT_SENSOR = "grid_import_sensor"
 CONF_GRID_EXPORT_SENSOR = "grid_export_sensor"
+# Battery savings and payback — battery energy counters (in = charged,
+# out = discharged), the battery's cost and the grid-rewards income sensor.
+CONF_BATTERY_IN_SENSOR = "battery_in_sensor"
+CONF_BATTERY_OUT_SENSOR = "battery_out_sensor"
+CONF_BATTERY_INVESTMENT = "battery_investment"
+CONF_GRID_REWARDS_SENSOR = "grid_rewards_sensor"
 CONF_RULE_RETENTION_DAYS = "rule_retention_days"
 
 # ── Speculative grid pre-charge (low-price / bad-solar safety fill) ──
@@ -209,6 +215,16 @@ DEFAULT_SOLAR_ACTUAL_SENSOR = ""      # empty = Emaldo-internal estimate
 # (e.g. an EM24 energy meter) for cloud-free, reset-safe accounting.
 DEFAULT_GRID_IMPORT_SENSOR = ""
 DEFAULT_GRID_EXPORT_SENSOR = ""
+# Battery savings — empty = the linked Emaldo unit's battery_charged_today /
+# battery_discharged_today, which count on the battery side and are converted
+# to AC with the configured efficiencies. A user-set pair is taken as an AC
+# meter on the battery circuit and used as is.
+DEFAULT_BATTERY_IN_SENSOR = ""
+DEFAULT_BATTERY_OUT_SENSOR = ""
+# Empty = the linked Emaldo unit's grid_rewards_total sensor, when it exists.
+DEFAULT_GRID_REWARDS_SENSOR = ""
+# Days of savings history the payback rate is taken from.
+PAYBACK_RATE_DAYS = 30
 SOLAR_SCALE_MIN = 0.3                # effective scale floor (also manual clamp floor)
 SOLAR_SCALE_MAX = 1.2                # effective scale ceiling
 SOLAR_SCALE_EWMA_ALPHA = 0.1         # EWMA smoothing factor

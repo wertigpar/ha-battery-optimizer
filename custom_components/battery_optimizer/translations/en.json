@@ -47,6 +47,10 @@
           "grid_charge_solar_aware_description": "How strongly overnight grid charging may be reduced when the next day's solar is forecast to fill the battery anyway. 0.0 keeps the previous behaviour. Above 0.0 the charge is reduced by a p10/p50 dispersion discount: the ratio between the forecast's pessimistic and median solar energy, so a forecast that disagrees with itself keeps charging more. When the solar forecast mode is P10 the discount is skipped, because that forecast is already pessimistic.",
           "grid_import_sensor": "Grid import energy counter (cumulative, Wh or kWh). Leave empty to auto-detect the linked Emaldo unit's grid import sensor; or enter a lifetime meter (e.g. an EM24 `_total` counter) for a cloud-free install.",
           "grid_export_sensor": "Grid export energy counter (cumulative, Wh or kWh). Leave empty to auto-detect the linked Emaldo unit's grid export sensor; or enter a lifetime meter (e.g. an EM24 `_total` counter) for a cloud-free install.",
+          "battery_in_sensor": "Battery charge energy counter (cumulative, Wh or kWh), for the savings. Leave empty to use the linked Emaldo unit's battery counters, converted to AC with the efficiencies; or enter an AC meter on the battery circuit (energy into the battery).",
+          "battery_out_sensor": "Battery discharge energy counter (cumulative, Wh or kWh), for the savings. Leave empty to use the linked Emaldo unit's battery counters; or enter an AC meter on the battery circuit (energy out of the battery).",
+          "battery_investment": "Battery investment (what the battery cost, in your currency). Empty = no payback sensor value.",
+          "grid_rewards_sensor": "Grid rewards income sensor (total so far), added to the savings for payback. Leave empty to use the linked Emaldo unit's Grid Rewards total.",
           "forced_sell_enabled": "Enable forced sell (manual-sell arbitrage)",
           "forced_sell_enabled_description": "Two-tier price-peak export: battery tier sells stored energy via the emaldo manual-selling switch; PV tier releases solar surplus to idle for automatic inverter export. Default off. Forced sell turns \"Sell back to grid\" on for each window and back off afterwards. A switch you keep on yourself is left as it is.",
           "forced_sell_max_kwh_pd": "Max forced-sell energy (kWh/day)",
@@ -134,6 +138,10 @@
           "solar_actual_sensor": "Actual solar energy counter (cumulative, Wh or kWh). Empty = Emaldo-internal estimate",
           "grid_import_sensor": "Grid import energy counter (cumulative, Wh or kWh). Leave empty to auto-detect from the linked Emaldo unit.",
               "grid_export_sensor": "Grid export energy counter (cumulative, Wh or kWh). Leave empty to auto-detect from the linked Emaldo unit.",
+              "battery_in_sensor": "Battery charge energy counter (cumulative, Wh or kWh), for the savings. Leave empty to use the linked Emaldo unit's battery counters, converted to AC with the efficiencies; or enter an AC meter on the battery circuit (energy into the battery).",
+              "battery_out_sensor": "Battery discharge energy counter (cumulative, Wh or kWh), for the savings. Leave empty to use the linked Emaldo unit's battery counters; or enter an AC meter on the battery circuit (energy out of the battery).",
+              "battery_investment": "Battery investment (what the battery cost, in your currency). Empty = no payback sensor value.",
+              "grid_rewards_sensor": "Grid rewards income sensor (total so far), added to the savings for payback. Leave empty to use the linked Emaldo unit's Grid Rewards total.",
               "precharge_enabled": "Enable speculative grid pre-charge",
               "precharge_enabled_description": "Off by default. When on, the optimizer may charge from the grid to a safety SoC during cheap slots.",
               "precharge_safety_soc": "Safety SoC target (fraction of usable band)",
@@ -228,7 +236,9 @@
       "battery_wear_cost": { "name": "Battery Wear Cost" },
       "active_currency": { "name": "Active Currency" },
       "realized_cost_history": { "name": "Realized Cost History" },
-      "realized_cost_today": { "name": "Realized Cost Today" }
+      "realized_cost_today": { "name": "Realized Cost Today" },
+      "battery_savings": { "name": "Battery Savings" },
+      "payback": { "name": "Payback" }
     },
     "switch": {
       "pv_strategy": { "name": "PV Sell Strategy" },
