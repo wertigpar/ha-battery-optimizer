@@ -1306,8 +1306,8 @@ otherwise **Min SoC**. An automation of your own that holds Emergency reserve at
 another value will fight it; set **Battery Range low marker** instead. Reserves
 that jump to other values at fixed times come from the Emaldo side, not from Home
 Assistant (see [ha-emaldo#72](https://github.com/wertigpar/ha-emaldo/issues/72)).
-When you set them by hand, change one slider, wait until the new value shows in
-Home Assistant, then change the other, and run the optimizer afterwards.
+Setting them by hand keeps the optimizer's slot overrides, but ha-emaldo refuses a
+Smart reserve below the Emergency reserve.
 
 ### The Emaldo app and Home Assistant log each other out
 
