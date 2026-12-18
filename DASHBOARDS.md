@@ -16,8 +16,12 @@ The entity IDs are the defaults; replace them if your entities are named differe
 - [Schedule Source](#schedule-source)
 - [User Schedule](#user-schedule)
 - [Active Schedule (AI vs Optimizer)](#active-schedule-ai-vs-optimizer)
+- [Plan vs Actual](#plan-vs-actual)
+- [SoC and Emaldo Reserves](#soc-and-emaldo-reserves)
 
 ## Optimized Schedule
+
+![Optimized Schedule](images/dashboards/optimized-schedule.png)
 
 Shows the optimizer's planned battery schedule for every 15-minute slot as
 uniform-height colored bars. Three states: **Charge** (from grid), **Discharge**,
@@ -121,14 +125,15 @@ now:
   show: true
   label: Now
   color: red
-chart:
-  height: 120px
-  stacked: true
-plotOptions:
-  bar:
-    columnWidth: "100%"
-legend:
-  show: true
+apex_config:
+  chart:
+    height: 120px
+    stacked: true
+  plotOptions:
+    bar:
+      columnWidth: "100%"
+  legend:
+    show: true
 yaxis:
   - show: false
     min: 0
@@ -171,6 +176,8 @@ series:
 - State/attributes: `manual_sell` list (slot, time, `source`, `kwh`, `sell`, `buy`, `profit_est`), `sell_target_kwh`, `sell_revenue`, `sell_profit`, `sources` split
 
 ## Price, SoC & Solar
+
+![Price, SoC & Solar](images/dashboards/price-soc-solar.png)
 
 Shows electricity prices, the planned SoC trajectory, and solar forecast to explain *why*
 the optimizer chose each action.
@@ -292,6 +299,8 @@ series:
 
 ## Realized Grid Cost
 
+![Realized Grid Cost](images/dashboards/realized-grid-cost.png)
+
 Shows the **actual** (not planned) grid cost wave for the day. Two sensors back it:
 
 - `sensor.battery_optimizer_configuration_realized_cost_today` — signed net grid cost realized so far today (€); import spend minus export refund.
@@ -353,6 +362,8 @@ series:
 Negative bars (refunds, when feed-in exceeds purchase in a slot) plot below zero. Replace the entity IDs with your integration's actual ones if you used a custom config-entry name.
 
 ## Third-Party PV Schedule
+
+![Third-Party PV Schedule](images/dashboards/third-party-pv-schedule.png)
 
 Shows three states per 15-minute slot over 48 hours:
 - **Green** (`PV → Battery`): solar production present, PV switch ON — charging battery
@@ -431,6 +442,8 @@ series:
 ```
 
 ## Internal Schedule
+
+![Internal Schedule](images/dashboards/internal-schedule.png)
 
 Shows the battery's **internal AI schedule** — what the Emaldo device originally planned *before* the optimizer overrides it. Useful for comparing the optimizer's decisions against the device's own strategy.
 
@@ -529,6 +542,8 @@ If `emaldo_slots_tomorrow` is `0`, an empty tomorrow is an **upstream** conditio
 Compare this chart side-by-side with the "Optimized Schedule" chart to see where the optimizer overrides the internal schedule.
 
 ## Schedule Source
+
+![Schedule Source](images/dashboards/schedule-source.png)
 
 Shows which slots are governed by the device's internal AI plan, the optimizer's overrides, and user schedule rules. The first two series read the live device schedule (`sensor.power_store_schedule_chart`): each slot's `source` field is either `internal` (device AI plan, pre-override) or `override` (pushed by the optimizer). The user rule layer reads `sensor.battery_optimizer_user_schedule_chart` (`source: 'user'`) and stacks on top. `yaxis.max` is `2.2` because an optimizer override slot with an active user rule stacks to full height.
 
@@ -696,6 +711,8 @@ where user rules override the optimizer plan.
 
 ## Active Schedule (AI vs Optimizer)
 
+![Active Schedule (AI vs Optimizer)](images/dashboards/active-schedule-ai-vs-optimizer.png)
+
 Shows what the device will actually execute — the live device schedule combining the internal AI plan with the optimizer's overrides. Each slot is colored by **mode** (charge/discharge/idle) and shaded by **source**: muted bars are device AI plan slots, vivid bars are optimizer override slots, and an orange top layer marks slots governed by a user schedule rule. `yaxis.max` is `3.2` because an optimizer override slot with an active user rule stacks to full height.
 
 - **Green** = charge
@@ -832,3 +849,174 @@ series:
 ```
 
 > **Entity name:** this example uses `sensor.battery_optimizer_user_schedule`. After deploying a component build that registers the renamed sensor, swap to `sensor.battery_optimizer_user_schedule_chart` in this series (and in the "User Schedule" / "Schedule Source" examples).
+
+## Plan vs Actual
+
+![Plan vs Actual](images/dashboards/plan-vs-actual.png)
+
+Compares what the optimizer decided with what the battery actually did over the last
+48 hours. The blue band is the recorded **Current Slot Action** (up = discharge, down =
+charge, flat = idle); the green line is battery power, the blue line grid power and the
+shaded area SoC. A discharge band where the battery stays at 0 kW usually means the
+battery had already reached that slot's discharge target (see the
+[FAQ](README.md#a-discharge-slot-is-planned-but-the-battery-does-not-discharge-why)).
+The Emaldo sensors are named `power_store_*` here; rename them if your unit has another name.
+
+```yaml
+type: custom:apexcharts-card
+header:
+  show: true
+  title: Plan vs Actual (48 h)
+  show_states: true
+  colorize_states: true
+graph_span: 48h
+update_interval: 5min
+now:
+  show: true
+  label: Now
+yaxis:
+  - id: kw
+    decimals: 1
+    apex_config:
+      title:
+        text: kW
+  - id: mask
+    min: -1
+    max: 1
+    show: false
+  - id: soc
+    opposite: true
+    min: 0
+    max: 100
+    decimals: 0
+    apex_config:
+      title:
+        text: SoC %
+series:
+  - entity: sensor.battery_optimizer_current_slot_action
+    name: Plan (up = discharge, down = charge)
+    type: area
+    color: "#3949ab"
+    opacity: 0.3
+    stroke_width: 0
+    curve: stepline
+    yaxis_id: mask
+    transform: "return x === 'discharge' ? 1 : (x === 'charge' ? -1 : 0);"
+    show:
+      legend_value: false
+      in_header: false
+  - entity: sensor.power_store_battery_power
+    name: Battery (+ discharge)
+    type: line
+    color: "#43a047"
+    stroke_width: 2
+    transform: return x / 1000;
+    unit: kW
+    yaxis_id: kw
+    group_by:
+      func: avg
+      duration: 5min
+  - entity: sensor.power_store_grid_power
+    name: Grid (+ import)
+    type: line
+    color: "#1e88e5"
+    stroke_width: 1.5
+    transform: return x / 1000;
+    unit: kW
+    yaxis_id: kw
+    group_by:
+      func: avg
+      duration: 5min
+  - entity: sensor.power_store_battery_soc
+    name: SoC
+    type: area
+    color: "#2e7d32"
+    opacity: 0.12
+    stroke_width: 1
+    unit: "%"
+    yaxis_id: soc
+    group_by:
+      func: avg
+      duration: 5min
+apex_config:
+  chart:
+    height: 320
+  legend:
+    show: true
+  tooltip:
+    shared: true
+```
+
+## SoC and Emaldo Reserves
+
+![SoC and Emaldo Reserves](images/dashboards/soc-and-emaldo-reserves.png)
+
+Actual SoC for the last 24 hours, the planned SoC for the next 24 hours, and Emaldo's
+**AI Smart reserve** and **AI Emergency reserve**. Spikes in the reserve lines mean the
+reserves were changed outside the optimizer (see
+[Troubleshooting](README.md#ai-smart-reserve-or-emergency-reserve-changes-by-itself)).
+
+```yaml
+type: custom:apexcharts-card
+header:
+  show: true
+  title: SoC — Actual, Planned and Emaldo Reserves
+  show_states: false
+graph_span: 48h
+span:
+  offset: +24h
+update_interval: 5min
+now:
+  show: true
+  label: Now
+yaxis:
+  - id: soc
+    min: 0
+    max: 100
+    decimals: 0
+    apex_config:
+      title:
+        text: SoC %
+series:
+  - entity: sensor.power_store_battery_soc
+    name: SoC (actual)
+    type: line
+    color: "#43a047"
+    stroke_width: 2
+    extend_to: now
+    yaxis_id: soc
+  - entity: sensor.battery_optimizer_schedule_chart
+    name: SoC (plan)
+    type: line
+    color: "#1e88e5"
+    stroke_width: 2
+    yaxis_id: soc
+    extend_to: false
+    show:
+      legend_value: false
+    data_generator: |
+      const s = entity.attributes.schedule || [];
+      return s.filter(x => !x.past && x.soc != null)
+              .map(x => [new Date(x.t).getTime(), x.soc]);
+  - entity: number.power_store_ai_smart_reserve
+    name: AI Smart reserve
+    type: line
+    color: "#fb8c00"
+    stroke_width: 1
+    stroke_dash: 6
+    curve: stepline
+    yaxis_id: soc
+  - entity: number.power_store_ai_emergency_reserve
+    name: AI Emergency reserve
+    type: line
+    color: "#6d4c41"
+    stroke_width: 1
+    stroke_dash: 6
+    curve: stepline
+    yaxis_id: soc
+apex_config:
+  chart:
+    height: 260
+  legend:
+    show: true
+```

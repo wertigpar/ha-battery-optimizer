@@ -1198,6 +1198,8 @@ Ready-made [ApexCharts](https://github.com/RomRider/apexcharts-card) cards, with
 - [Schedule Source](DASHBOARDS.md#schedule-source)
 - [User Schedule](DASHBOARDS.md#user-schedule)
 - [Active Schedule (AI vs Optimizer)](DASHBOARDS.md#active-schedule-ai-vs-optimizer)
+- [Plan vs Actual](DASHBOARDS.md#plan-vs-actual)
+- [SoC and Emaldo Reserves](DASHBOARDS.md#soc-and-emaldo-reserves)
 
 The `schedule` attribute these charts read is described in [Schedule Chart Attribute Format](#schedule-chart-attribute-format).
 
