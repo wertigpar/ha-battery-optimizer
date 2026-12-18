@@ -46,6 +46,10 @@
           "grid_charge_solar_aware_description": "Hvor stærkt størrelsen på den natlige netopladning kan reduceres, når næste dags sol alligevel fylder batteriet. 0.0 bevarer tidligere adfærd. Over 0.0 reduceres opladningen med et p10/p50-spredningsfradrag: forholdet mellem prognosens pessimistiske og mediane solenergi, så en prognose, der modsiger sig selv, fortsætter med at oplade mere. Når solprognosetilstanden er P10, springes fradraget over, fordi prognosen allerede er pessimistisk.",
           "grid_import_sensor": "Nettoimport energimåler (akkumulerende, Wh eller kWh). Lad være tom for at auto-spanne den tilknyttede Emaldo-enheds import-sensor; eller indtast en livstidsmåler (f.eks. en EM24 `_total`-tæller) til en installation uden sky.",
           "grid_export_sensor": "Nettoexport energimåler (akkumulerende, Wh eller kWh). Lad være tom for at auto-spanne den tilknyttede Emaldo-enheds export-sensor; eller indtast en livstidsmåler (f.eks. en EM24 `_total`-tæller) til en installation uden sky.",
+          "battery_in_sensor": "Batteriets opladningsmåler (akkumulerende, Wh eller kWh), til besparelsen. Lad være tom for at bruge den tilknyttede Emaldo-enheds batteritællere, omregnet til AC med virkningsgraderne; eller indtast en AC-måler på batterikredsen (energi ind i batteriet).",
+          "battery_out_sensor": "Batteriets afladningsmåler (akkumulerende, Wh eller kWh), til besparelsen. Lad være tom for at bruge den tilknyttede Emaldo-enheds batteritællere; eller indtast en AC-måler på batterikredsen (energi ud af batteriet).",
+          "battery_investment": "Batteriets pris (i din valuta). Tom = payback-sensoren får ingen værdi.",
+          "grid_rewards_sensor": "Sensor for Grid Rewards-indtægten (i alt indtil nu), lagt til besparelsen for payback. Lad være tom for den tilknyttede Emaldo-enheds Grid Rewards total.",
           "forced_sell_enabled": "Aktiver tvangssalg (manuel salgsarbitrage)",
           "forced_sell_enabled_description": "To-lags eksport ved pristoppe: batteriet sælger lagret energi via emaldos manuelle salgskontakt; PV-laget frigiver soloverskud til idle for automatisk eksport. Fra som standard. Tvunget salg tænder \"Salg tilbage til nettet\" i vinduet og slukker det bagefter. En kontakt, du selv holder tændt, røres ikke.",
           "forced_sell_max_kwh_pd": "Maks. energi til tvangssalg (kWh/dag)",
@@ -132,6 +136,10 @@
           "solar_actual_sensor": "Måler for faktisk solenergi (akkumulerende, Wh eller kWh). Tom = Emaldos interne estimat",
           "grid_import_sensor": "Nettoimport energimåler (akkumulerende, Wh eller kWh). Tom = auto-spanes fra tilknyttet Emaldo-enhed.",
           "grid_export_sensor": "Nettoexport energimåler (akkumulerende, Wh eller kWh). Tom = auto-spanes fra tilknyttet Emaldo-enhed.",
+          "battery_in_sensor": "Batteriets opladningsmåler (akkumulerende, Wh eller kWh), til besparelsen. Lad være tom for at bruge den tilknyttede Emaldo-enheds batteritællere, omregnet til AC med virkningsgraderne; eller indtast en AC-måler på batterikredsen (energi ind i batteriet).",
+          "battery_out_sensor": "Batteriets afladningsmåler (akkumulerende, Wh eller kWh), til besparelsen. Lad være tom for at bruge den tilknyttede Emaldo-enheds batteritællere; eller indtast en AC-måler på batterikredsen (energi ud af batteriet).",
+          "battery_investment": "Batteriets pris (i din valuta). Tom = payback-sensoren får ingen værdi.",
+          "grid_rewards_sensor": "Sensor for Grid Rewards-indtægten (i alt indtil nu), lagt til besparelsen for payback. Lad være tom for den tilknyttede Emaldo-enheds Grid Rewards total.",
           "precharge_enabled": "Aktivér spekulativ forudlading fra elnettet",
           "precharge_enabled_description": "Som standard slået fra. Når den er slået til, må optimereren lade batteriet fra nettet op til en sikkerheds-SoC i billige perioder.",
           "precharge_safety_soc": "Sikkerheds-SoC-mål (andel af det anvendelige band)",
@@ -275,6 +283,8 @@
       "realized_cost_today": {
         "name": "Realiseret omkostning i dag"
       },
+      "battery_savings": { "name": "Batteriets besparelse" },
+      "payback": { "name": "Tilbagebetaling" },
       "battery_wear_cost": {
         "name": "Batteriets slidomkostning"
       },

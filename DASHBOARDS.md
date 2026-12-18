@@ -20,6 +20,7 @@ entity ID throughout the card, including any JavaScript references.
 - [Manual Sell Schedule](#manual-sell-schedule)
 - [Price, SoC & Solar](#price-soc--solar)
 - [Realized Grid Cost](#realized-grid-cost)
+- [Battery Savings and Payback](#battery-savings-and-payback)
 - [Third-Party PV Schedule](#third-party-pv-schedule)
 - [Internal Schedule](#internal-schedule)
 - [Schedule Source](#schedule-source)
@@ -374,6 +375,23 @@ series:
 ```
 
 Negative bars (refunds, when feed-in exceeds purchase in a slot) plot below zero. Replace the entity IDs with your integration's actual ones if you used a custom config-entry name.
+
+## Battery Savings and Payback
+
+The **Battery Savings** and **Payback** sensors in a native entities card, no HACS card needed. See
+[how they are calculated](README.md#battery-savings-and-payback).
+
+```yaml
+type: entities
+title: Battery payback
+entities:
+  - entity: sensor.battery_optimizer_configuration_payback
+  - entity: sensor.battery_optimizer_configuration_battery_savings
+  - type: attribute
+    entity: sensor.battery_optimizer_configuration_payback
+    attribute: estimated_paid_off
+    name: Estimated paid off
+```
 
 ## Third-Party PV Schedule
 

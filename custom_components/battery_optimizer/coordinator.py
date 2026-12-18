@@ -90,6 +90,10 @@ from .const import (
     CONF_SOLAR_ACTUAL_SENSOR,
     CONF_GRID_IMPORT_SENSOR,
     CONF_GRID_EXPORT_SENSOR,
+    CONF_BATTERY_IN_SENSOR,
+    CONF_BATTERY_OUT_SENSOR,
+    CONF_BATTERY_INVESTMENT,
+    CONF_GRID_REWARDS_SENSOR,
     CONF_RULE_RETENTION_DAYS,
     CONF_PRECHARGE_ENABLED,
     CONF_PRECHARGE_SAFETY_SOC,
@@ -129,6 +133,10 @@ from .const import (
     DEFAULT_GRID_CHARGE_SOLAR_AWARE,
     DEFAULT_GRID_IMPORT_SENSOR,
     DEFAULT_GRID_EXPORT_SENSOR,
+    DEFAULT_BATTERY_IN_SENSOR,
+    DEFAULT_BATTERY_OUT_SENSOR,
+    DEFAULT_GRID_REWARDS_SENSOR,
+    PAYBACK_RATE_DAYS,
     DEFAULT_RULE_RETENTION_DAYS,
     DEFAULT_BASE_LOAD_KW,
     DEFAULT_IDLE_STRATEGY,
@@ -202,7 +210,9 @@ from .solar_regime import deserialize as solar_regime_deserialize
 from .solar_regime import update_regime
 from .solar_actual import counter_delta_kwh, normalize_to_kwh, resolve_solar_source
 from .cost_history import (
+    battery_saving,
     local_slot_index,
+    savings_over_days,
     slot_cost,
     prune_history,
     today_records,
@@ -743,6 +753,22 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "battery_optimizer_cost_history.json"
         )
         self._cost_history: list[dict] | None = None
+        # Battery savings — what the grid would have cost without the battery,
+        # per slot, from the battery's energy counters (see battery_saving).
+        # The running total lives in its own sidecar because the cost
+        # history only keeps 60 days.
+        self._battery_in_sensor: str = self.config.get(
+            CONF_BATTERY_IN_SENSOR, DEFAULT_BATTERY_IN_SENSOR
+        )
+        self._battery_out_sensor: str = self.config.get(
+            CONF_BATTERY_OUT_SENSOR, DEFAULT_BATTERY_OUT_SENSOR
+        )
+        self._battery_in_snap: float | None = None
+        self._battery_out_snap: float | None = None
+        self._savings_path = self.hass.config.path(
+            "battery_optimizer_savings.json"
+        )
+        self._savings: dict | None = None
         self._snapshot_path = self.hass.config.path(
             "battery_optimizer_run_snapshot.json"
         )
@@ -2678,6 +2704,74 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._cost_history = await self.hass.async_add_executor_job(
                 self._load_cost_history
             )
+        if self._savings is None:
+            self._savings = await self.hass.async_add_executor_job(
+                self._load_savings
+            )
+
+    # ── Battery savings ─────────────────────────────────────────────
+    def _load_savings(self) -> dict:
+        """Load the running savings total (``{total, since, slots}``)."""
+        try:
+            with open(self._savings_path, encoding="utf-8") as fh:
+                data = json.load(fh)
+            if isinstance(data, dict) and isinstance(data.get("total"), (int, float)):
+                return data
+        except (FileNotFoundError, json.JSONDecodeError):
+            pass
+        return {"total": 0.0, "since": None, "slots": 0}
+
+    def _save_savings(self) -> None:
+        """Persist the running savings total."""
+        try:
+            with open(self._savings_path, "w", encoding="utf-8") as fh:
+                json.dump(self._savings, fh)
+        except OSError:
+            _LOGGER.warning("Could not write savings to %s", self._savings_path)
+
+    def _effective_battery_sensors(self) -> tuple[str | None, str | None, bool]:
+        """Battery energy counters ``(in, out, is_ac)``.
+
+        A configured pair is an AC meter on the battery circuit, used as is.
+        Otherwise the linked Emaldo unit's daily battery counters, which count
+        on the battery side (``is_ac`` False: converted with the efficiencies).
+        """
+        if self._battery_in_sensor and self._battery_out_sensor:
+            return self._battery_in_sensor, self._battery_out_sensor, True
+        return (
+            self._resolve_emaldo_entity("battery_charged_today"),
+            self._resolve_emaldo_entity("battery_discharged_today"),
+            False,
+        )
+
+    def _battery_slot_kwh(self) -> tuple[float, float] | None:
+        """AC energy into and out of the battery since the last capture.
+
+        None when a counter is missing, unreadable or just seeded, or when a
+        daily counter reset inside the slot (the slot is then left out of the
+        savings rather than guessed).
+        """
+        in_sensor, out_sensor, is_ac = self._effective_battery_sensors()
+        if not in_sensor or not out_sensor:
+            return None
+        in_now = self._read_counter_kwh(in_sensor)
+        out_now = self._read_counter_kwh(out_sensor)
+        if in_now is None or out_now is None:
+            return None
+        in_snap, out_snap = self._battery_in_snap, self._battery_out_snap
+        self._battery_in_snap, self._battery_out_snap = in_now, out_now
+        if in_snap is None or out_snap is None:
+            return None
+        in_delta, in_reset = counter_delta_kwh(in_snap, in_now)
+        out_delta, out_reset = counter_delta_kwh(out_snap, out_now)
+        if in_reset or out_reset:
+            return None
+        if not is_ac:
+            charge_eff = float(self.config.get(CONF_CHARGE_EFFICIENCY, 0.9)) or 1.0
+            discharge_eff = float(self.config.get(CONF_DISCHARGE_EFFICIENCY, 0.9))
+            in_delta = in_delta / charge_eff
+            out_delta = out_delta * discharge_eff
+        return in_delta, out_delta
 
     def _read_counter_kwh(self, entity_id: str) -> float | None:
         """Read a cumulative energy counter entity and normalize to kWh."""
@@ -2738,6 +2832,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             # First sample after (re)start or midnight — seed, no delta yet.
             self._cost_import_snap = import_kwh
             self._cost_export_snap = export_kwh
+            self._battery_slot_kwh()  # seeds the battery counters alongside
             return
 
         import_delta, import_reset = counter_delta_kwh(
@@ -2748,6 +2843,9 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._cost_import_snap = import_kwh
         self._cost_export_snap = export_kwh
+        # Battery counters move in step with the grid counters, so their
+        # delta always covers the same slot (or None if it cannot).
+        battery_kwh = self._battery_slot_kwh()
         # A counter reset mid-day (daily meter) makes the delta unusable.
         if import_reset or export_reset:
             return
@@ -2786,6 +2884,26 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._cost_prev_soc = soc
 
         cost = slot_cost(import_delta, export_delta, buy, sell)
+        battery_fields: dict[str, Any] = {}
+        if battery_kwh is not None:
+            battery_in, battery_out = battery_kwh
+            saving = battery_saving(
+                import_delta, export_delta, battery_in, battery_out, buy, sell
+            )["saving"]
+            battery_fields = {
+                "battery_in_kwh": round(battery_in, 4),
+                "battery_out_kwh": round(battery_out, 4),
+                "saving": saving,
+            }
+            if self._savings is None:
+                self._savings = await self.hass.async_add_executor_job(
+                    self._load_savings
+                )
+            self._savings["total"] = round(self._savings["total"] + saving, 4)
+            self._savings["slots"] = int(self._savings.get("slots", 0)) + 1
+            if not self._savings.get("since"):
+                self._savings["since"] = slot_start.isoformat(timespec="seconds")
+            await self.hass.async_add_executor_job(self._save_savings)
         self._cost_history.append(
             {
                 "ts": slot_start.isoformat(timespec="seconds"),
@@ -2798,6 +2916,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 "soc": round(soc, 1) if soc is not None else None,
                 "soc_delta": soc_delta,
                 **cost,
+                **battery_fields,
             }
         )
         self._cost_slot_written = slot
@@ -2854,6 +2973,74 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         _LOGGER.info("Plan analysis exported to %s", path)
         return path
+
+    @property
+    def battery_savings(self) -> dict[str, Any]:
+        """Running battery savings: total, since, and the recent daily rate."""
+        saved = self._savings or {"total": 0.0, "since": None, "slots": 0}
+        recent, days = savings_over_days(
+            self._cost_history, dt_util.now(), PAYBACK_RATE_DAYS
+        )
+        return {
+            "total": saved["total"],
+            "since": saved.get("since"),
+            "slots": saved.get("slots", 0),
+            "rate_per_day": round(recent / days, 4) if days >= 1 else None,
+            "rate_days": days,
+        }
+
+    def _grid_rewards_total(self) -> float | None:
+        """Grid-rewards income so far, from the configured or Emaldo sensor."""
+        entity_id = self.config.get(
+            CONF_GRID_REWARDS_SENSOR, DEFAULT_GRID_REWARDS_SENSOR
+        ) or self._resolve_emaldo_entity("grid_rewards_total")
+        if not entity_id:
+            return None
+        state = self.hass.states.get(entity_id)
+        if state is None:
+            return None
+        try:
+            return float(state.state)
+        except (TypeError, ValueError):
+            return None
+
+    @property
+    def payback(self) -> dict[str, Any] | None:
+        """Payback of the battery investment, or None without an investment.
+
+        ``earned`` is the battery savings plus the grid-rewards income; the
+        rate per day combines the savings rate with nothing for the rewards
+        (their monthly payouts are too lumpy for a daily rate), so the date
+        is a conservative estimate.
+        """
+        try:
+            investment = float(self.config.get(CONF_BATTERY_INVESTMENT) or 0)
+        except (TypeError, ValueError):
+            investment = 0.0
+        if investment <= 0:
+            return None
+        savings = self.battery_savings
+        rewards = self._grid_rewards_total()
+        earned = savings["total"] + (rewards or 0.0)
+        remaining = max(investment - earned, 0.0)
+        rate = savings["rate_per_day"]
+        paid_off = None
+        if remaining == 0:
+            paid_off = dt_util.now().date().isoformat()
+        elif rate and rate > 0:
+            paid_off = (
+                dt_util.now().date() + timedelta(days=round(remaining / rate))
+            ).isoformat()
+        return {
+            "percent": round(earned / investment * 100, 1),
+            "investment": investment,
+            "earned": round(earned, 2),
+            "savings": round(savings["total"], 2),
+            "grid_rewards": rewards,
+            "remaining": round(remaining, 2),
+            "rate_per_day": rate,
+            "estimated_paid_off": paid_off,
+        }
 
     @property
     def realized_cost_history(self) -> list[dict]:
