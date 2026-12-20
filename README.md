@@ -1,3 +1,5 @@
+![Battery Optimizer](images/banner.png)
+
 # Emaldo Battery Optimizer — Home Assistant Custom Integration
 
 [![GitHub Release](https://img.shields.io/github/release/wertigpar/ha-battery-optimizer.svg?style=flat-square)](https://github.com/wertigpar/ha-battery-optimizer/releases)
