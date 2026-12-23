@@ -123,3 +123,71 @@ __all__ = [
     "day_totals",
     "compact_records",
 ]
+
+
+def battery_saving(
+    import_kwh: float,
+    export_kwh: float,
+    battery_in_kwh: float,
+    battery_out_kwh: float,
+    buy: float,
+    sell: float,
+) -> dict[str, float]:
+    """What one slot's grid energy would have cost without the battery.
+
+    The house load and the solar are the same with or without the battery,
+    so without it the grid would have carried the battery's net flow too:
+    ``battery = out - in`` (AC kWh, positive = the battery supplied energy).
+
+    - Battery supplied energy: without it, the export it caused disappears
+      first, and the rest is bought from the grid.
+    - Battery took energy: without it, that energy would not have been
+      bought first, and the rest (solar surplus) would have been exported.
+
+    Returns ``{import_cf, export_cf, cost_cf, saving}``; ``saving`` is the
+    counterfactual cost minus the actual cost (positive = the battery saved
+    money). No wear cost is deducted: the battery's price is accounted for
+    once, as the investment the savings are compared against.
+    """
+    battery = battery_out_kwh - battery_in_kwh
+    if battery >= 0:
+        export_drop = min(export_kwh, battery)
+        export_cf = export_kwh - export_drop
+        import_cf = import_kwh + (battery - export_drop)
+    else:
+        taken = -battery
+        import_drop = min(import_kwh, taken)
+        import_cf = import_kwh - import_drop
+        export_cf = export_kwh + (taken - import_drop)
+    cost = import_kwh * buy - export_kwh * sell
+    cost_cf = import_cf * buy - export_cf * sell
+    return {
+        "import_cf": round(import_cf, 4),
+        "export_cf": round(export_cf, 4),
+        "cost_cf": round(cost_cf, 4),
+        "saving": round(cost_cf - cost, 4),
+    }
+
+
+def savings_over_days(history: list[dict] | None, now: datetime, days: int) -> tuple[float, float]:
+    """Sum of slot savings in the last ``days`` days, and the days covered.
+
+    Only records that carry a ``saving`` count. The covered span runs from
+    the oldest such record in the window to ``now``, so a short history gives
+    an honest (shorter) span instead of being divided by ``days``.
+    """
+    if not history:
+        return 0.0, 0.0
+    cutoff = (now - timedelta(days=days)).isoformat()
+    total = 0.0
+    oldest: str | None = None
+    for r in history:
+        if r.get("saving") is None or r.get("ts", "") < cutoff:
+            continue
+        total += r["saving"]
+        if oldest is None or r["ts"] < oldest:
+            oldest = r["ts"]
+    if oldest is None:
+        return 0.0, 0.0
+    span = (now - datetime.fromisoformat(oldest)).total_seconds() / 86400
+    return round(total, 4), round(max(span, 0.0), 3)

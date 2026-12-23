@@ -195,6 +195,9 @@ speculative pre-charge price ceiling and **Forced sell min profit** follow the c
 | **Actual solar sensor** | Entity ID of a cumulative energy counter for actual PV production (e.g. daily inverter yield, Wh or kWh). Used for plan-vs-actual accuracy and the solar-scale auto-tune instead of the Emaldo-internal estimate (balance-derived, distorted by household loads). Empty (default) = Emaldo-internal estimate. | *(empty)* |
 | **Grid import sensor** | Entity ID of a cumulative energy counter for grid import (Wh or kWh) — the basis for the Realized Cost sensors. **Empty (default) = auto-detect** the linked Emaldo unit's `grid_import_today` sensor (model-agnostic, works for any Emaldo model). Override with a lifetime meter (e.g. an EM24 `_total` counter) for a non-Emaldo or cloud-free install. | *(empty — auto)* |
 | **Grid export sensor** | Entity ID of a cumulative energy counter for grid export (Wh or kWh) — the basis for the Realized Cost sensors. **Empty (default) = auto-detect** the linked Emaldo unit's `grid_export_today` sensor (model-agnostic, works for any Emaldo model). Override with a lifetime meter (e.g. an EM24 `_total` counter) for a non-Emaldo or cloud-free install. | *(empty — auto)* |
+| **Battery in sensor** / **Battery out sensor** | Entity IDs of cumulative energy counters for the energy going into and out of the battery, measured on the AC side (e.g. a meter on the battery circuit). Basis for the Battery Savings sensor. Both must be set to be used. **Empty (default) = auto-detect** the linked Emaldo unit's `battery_charged_today` / `battery_discharged_today`, which count on the battery (DC) side and are converted to AC with the charge and discharge efficiencies. See [Battery Savings and Payback](#battery-savings-and-payback). | *(empty — auto)* |
+| **Battery investment** | What the battery cost, in your currency. Enables the Payback sensor. Empty (default) = no Payback sensor value. | *(empty)* |
+| **Grid rewards sensor** | Entity ID of a sensor with the total grid-service income paid for the battery (e.g. frequency regulation), added to the savings in the Payback sensor. **Empty (default) = auto-detect** the linked Emaldo unit's `grid_rewards_total` sensor, when the ha-emaldo version provides it. | *(empty — auto)* |
 | **SoC floor safeguard** | When enabled, the optimizer forces a grid charge back to `soc_min + buffer` whenever the actual SoC drops below that floor (battery would otherwise miss the evening peak after a solar shortfall). | `true` |
 | **SoC recovery buffer** | Percentage of capacity reserved above `soc_min` as the dischargeable bottom edge. A planned run never ends below `soc_min + buffer`, so it never reaches the floor with no idle-drain headroom. | `5.0` |
 | **Optimizer re-run interval** | How often (minutes) the optimizer re-runs to refresh the schedule: 15, 30, 60, or 120. | `120` |
@@ -643,6 +646,23 @@ The optimizer accounts for this in all calculations:
   During idle slots with solar surplus the solar energy offsets the drain, so a full battery stays at 100 % when surplus exceeds idle draw.
 - **Discharge budget**: a forward idle-only SoC simulation runs before planning to find the peak SoC the battery will reach from solar charging. The discharge budget equals `peak_soc − soc_min − reserve` (the **reserve** is `soc_recovery_buffer_pct`, default 5 % — the dischargeable bottom edge is `soc_min + buffer`, not `soc_min`, so a planned run never ends exactly at the floor with no idle-drain headroom), ensuring evening discharge is planned even when the current SoC is below `soc_min` at optimization time (e.g. SoC 12% at 8:30 AM with full solar fill expected by 13:00).
 
+### Battery Savings and Payback
+
+The **Battery Savings** sensor answers "what has the battery saved me?". Each 15-minute slot, the realized-cost capture also reads how much energy went into and out of the battery and works out what the same slot would have cost without it. The house load and the solar production are the same either way, so without the battery the grid carries the battery's net flow too:
+
+- **The battery delivered energy:** without it, the export it caused disappears first, and the rest is bought from the grid.
+- **The battery took energy:** without it, that energy would not have been bought first, and the rest (solar surplus it stored) would have been exported.
+
+The slot's saving is that cost minus the actual cost. Charging slots show a cost, discharging slots a saving, and the total is the net over time. No battery wear is deducted: the battery's price is accounted for once, as the investment.
+
+The battery energy comes from the **Battery in / out sensors** when both are set, used as AC energy. Left empty, the linked Emaldo unit's daily battery counters are used. They count on the battery (DC) side, so the integration divides the energy in by the **Charge efficiency** and multiplies the energy out by the **Discharge efficiency** to get the AC energy at the meter. A meter on the battery circuit is the more exact choice; the Emaldo counters with the default efficiencies come close.
+
+A slot where a counter resets or cannot be read is left out of the savings rather than guessed, and the first slot after a restart only seeds the counters. The running total is kept in `battery_optimizer_savings.json` next to the cost history, and each slot record in the cost history carries `battery_in_kwh`, `battery_out_kwh` and `saving`.
+
+The **Payback** sensor compares the savings plus the grid rewards (from the **Grid rewards sensor**, or ha-emaldo's `grid_rewards_total` when available) with the **Battery investment**. `rate_per_day` is the average saving over the last 30 days (shown once at least one day is covered), and `estimated_paid_off` projects the remaining amount at that rate. Grid rewards are left out of the rate because they are paid monthly, so the date is on the cautious side.
+
+An example card is in [DASHBOARDS.md](DASHBOARDS.md#battery-savings-and-payback).
+
 ## Optional Features
 
 Everything below is off (or neutral) by default, so the optimizer only plans with
@@ -659,6 +679,7 @@ the battery until you turn a feature on.
 | [Auto Base Load](#auto-base-load) | Off | Computes the household base load from recorder history instead of a fixed value. |
 | [SoC Guard](#soc-guard) | `0` (off) | Moves the Emaldo discharge floor marker during the day. |
 | [User Schedule Layer](#user-schedule-layer) | No rules | Lets you decide per slot whether the optimizer, Emaldo's AI or a fixed action controls the battery. |
+| [Battery Savings and Payback](#battery-savings-and-payback) | Savings on; Payback needs an investment | Tracks what the battery has saved on the grid bill and, with **Battery investment** set, how much of it is paid off. |
 | SoC floor safeguard | **On** | Keep-alive charge so idle drain never pulls the battery below Min SoC. See [Configuration](#config-flow-fields). |
 
 ## PV Sell Strategy
@@ -960,7 +981,7 @@ The sensor may include both today's and tomorrow's data in the same list — ent
 
 ## Sensors
 
-Monetary values use the configured currency. The integration creates 26 sensor entities:
+Monetary values use the configured currency. The integration creates 28 sensor entities:
 
 | Entity | Type | Description | Attributes |
 |---|---|---|---|
@@ -985,6 +1006,8 @@ Monetary values use the configured currency. The integration creates 26 sensor e
 | **User Schedule** | diagnostic | Effective user rule overlay on the plan: slots a rule governs carry `source: user`, untouched slots carry `source: optimizer`. Full 48 h window (192 slots) so the chart aligns with the other schedule charts. | `schedule` (list of up to 192 slots with `source`, `soc_target`, `pv_sell`, `pv_source`) |
 | **Realized Cost History** | none (currency, signed) | Actual billed-minus-refunded grid cost for the latest 15-min slot, signed (negative = refund). Derived from import/export energy counters, priced with the last optimizer run's buy/sell vectors — *real* money, not the plan. Plot this entity's history to see the daily cost wave. | `slots` (today's per-slot records as JSON for an ApexCharts card), `today_net`, `today_buy`, `today_sell`, `slot`, `buy_price`, `sell_price`, `import_kwh`, `export_kwh` |
 | **Realized Cost Today** | none (currency, signed) | Signed net grid cost realized so far today — import spend minus export refund. Survives recorder pruning via a 60-day JSON sidecar. | `buy_total`, `sell_total`, `import_kwh`, `export_kwh` |
+| **Battery Savings** | monetary (total) | What the battery has saved on the grid bill since the savings started counting: per 15-min slot, the cost the grid energy would have had without the battery minus the actual cost. Kept in `battery_optimizer_savings.json`. See [Battery Savings and Payback](#battery-savings-and-payback). | `since`, `slots`, `rate_per_day`, `rate_days` |
+| **Payback** | % | Share of the **Battery investment** earned back by the battery savings plus grid rewards. No value until an investment is set. | `investment`, `earned`, `savings`, `grid_rewards`, `remaining`, `rate_per_day`, `estimated_paid_off`, `currency` |
 | **VAT Multiplier** | diagnostic | The VAT multiplier in use | — |
 | **Grid Transfer Fee** | diagnostic | The grid transfer fee in use (currency/kWh) | — |
 | **Feed-in Sales Commission** | diagnostic | The sales commission in use (currency/kWh) | — |
@@ -1140,6 +1163,7 @@ The coordinator also keeps companion sidecar JSONs in the same directory — cop
 | `battery_optimizer_runtime.json` | Last-run slot/scale + live plan slots |
 | `battery_optimizer_accuracy.json` | Solar-forecast accuracy records |
 | `battery_optimizer_cost_history.json` | 60-day realized-cost history |
+| `battery_optimizer_savings.json` | Running total of the battery savings |
 | `battery_optimizer_solar_regime.json` | Solar regime state (EWMA, high/low day counts) |
 
 > The snapshot is **last write wins**: periodic checkpoints that skip planning also record a small skip snapshot and overwrite the previous one. If the export shows "Skipped run", press **Run Optimizer** first, then export.
@@ -1372,7 +1396,7 @@ battery_optimizer/
 ├── rules.py             # User schedule rule models, validation, precedence resolution
 ├── runtime_state.py     # Persisted runtime state (rule sources, PV sources, winners)
 ├── sale_state.py        # Forced-sell restart marker and recovery decision
-├── sensor.py            # 26 sensor entities
+├── sensor.py            # 28 sensor entities
 ├── services.py          # run_optimizer + clear_schedule + export_plan_analysis services
 ├── services.yaml        # Service descriptions for UI
 ├── solar_actual.py      # Actual solar reading (Emaldo-internal vs external counter)

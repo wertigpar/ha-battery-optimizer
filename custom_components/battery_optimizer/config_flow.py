@@ -165,6 +165,15 @@ from .rules import (
     PV_BEHAVIORS,
 )
 from .optional_value import form_default, is_blank
+from .const import (
+    CONF_BATTERY_IN_SENSOR,
+    CONF_BATTERY_INVESTMENT,
+    CONF_BATTERY_OUT_SENSOR,
+    CONF_GRID_REWARDS_SENSOR,
+    DEFAULT_BATTERY_IN_SENSOR,
+    DEFAULT_BATTERY_OUT_SENSOR,
+    DEFAULT_GRID_REWARDS_SENSOR,
+)
 from .money import LocaleMoney, locale_money
 from .battery_range import effective_soc_band, reserved_capacity_error
 
@@ -352,6 +361,7 @@ def _build_schema(
             ): str,
         }
     marker_value = d.get(CONF_BATTERY_RANGE_LOW_MARKER)
+    investment_value = d.get(CONF_BATTERY_INVESTMENT)
     publish_hour = (
         d[CONF_PRECHARGE_PUBLISH_HOUR]
         if CONF_PRECHARGE_PUBLISH_HOUR in d
@@ -552,6 +562,24 @@ def _build_schema(
                 **form_default(
                     d.get(CONF_GRID_EXPORT_SENSOR, DEFAULT_GRID_EXPORT_SENSOR)
                 ),
+            ): str,
+            vol.Optional(
+                CONF_BATTERY_IN_SENSOR,
+                **form_default(d.get(CONF_BATTERY_IN_SENSOR, DEFAULT_BATTERY_IN_SENSOR)),
+            ): str,
+            vol.Optional(
+                CONF_BATTERY_OUT_SENSOR,
+                **form_default(d.get(CONF_BATTERY_OUT_SENSOR, DEFAULT_BATTERY_OUT_SENSOR)),
+            ): str,
+            vol.Optional(
+                CONF_BATTERY_INVESTMENT,
+                **form_default(investment_value),
+            ): _OptionalNumberSelector(
+                NumberSelectorConfig(min=0.0, max=10_000_000.0, step=1, mode=NumberSelectorMode.BOX)
+            ),
+            vol.Optional(
+                CONF_GRID_REWARDS_SENSOR,
+                **form_default(d.get(CONF_GRID_REWARDS_SENSOR, DEFAULT_GRID_REWARDS_SENSOR)),
             ): str,
             vol.Optional(
                 CONF_RULE_RETENTION_DAYS,
@@ -986,6 +1014,8 @@ class BatteryOptimizerConfigFlow(ConfigFlow, domain=DOMAIN):
                     user_input.pop(CONF_PRECHARGE_PUBLISH_HOUR, None)
                 if is_blank(user_input.get(CONF_BATTERY_RANGE_LOW_MARKER)):
                     user_input.pop(CONF_BATTERY_RANGE_LOW_MARKER, None)
+                if is_blank(user_input.get(CONF_BATTERY_INVESTMENT)):
+                    user_input.pop(CONF_BATTERY_INVESTMENT, None)
                 await self.async_set_unique_id(DOMAIN)
                 self._abort_if_unique_id_configured()
                 return self.async_create_entry(
@@ -1013,6 +1043,14 @@ _CLEARABLE_TEXT_FIELDS = (
     CONF_SOLAR_ACTUAL_SENSOR,
     CONF_GRID_IMPORT_SENSOR,
     CONF_GRID_EXPORT_SENSOR,
+    CONF_BATTERY_IN_SENSOR,
+    CONF_BATTERY_OUT_SENSOR,
+    CONF_GRID_REWARDS_SENSOR,
+)
+_CLEARABLE_NUMBER_FIELDS = (
+    CONF_PRECHARGE_PUBLISH_HOUR,
+    CONF_BATTERY_RANGE_LOW_MARKER,
+    CONF_BATTERY_INVESTMENT,
 )
 
 
@@ -1061,10 +1099,15 @@ class BatteryOptimizerOptionsFlow(OptionsFlowWithConfigEntry):
                 user_input.pop(CONF_PRECHARGE_PUBLISH_HOUR, None)
             if is_blank(user_input.get(CONF_BATTERY_RANGE_LOW_MARKER)):
                 user_input.pop(CONF_BATTERY_RANGE_LOW_MARKER, None)
-            # An emptied text field is left out of user_input, and the merged
-            # config would then fall back to the value entered at install.
+            if is_blank(user_input.get(CONF_BATTERY_INVESTMENT)):
+                user_input.pop(CONF_BATTERY_INVESTMENT, None)
+            # An emptied field is left out of user_input, and the merged config
+            # would then fall back to the value entered at install.
             for key in _CLEARABLE_TEXT_FIELDS:
                 user_input.setdefault(key, "")
+            for key in _CLEARABLE_NUMBER_FIELDS:
+                if key in self.config_entry.data:
+                    user_input.setdefault(key, None)
             return self.async_create_entry(title="", data=user_input)
 
         # Merge config entry data with any existing options

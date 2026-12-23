@@ -16,6 +16,9 @@ FIELDS = (
     const.CONF_SOLAR_ACTUAL_SENSOR,
     const.CONF_GRID_IMPORT_SENSOR,
     const.CONF_GRID_EXPORT_SENSOR,
+    const.CONF_BATTERY_IN_SENSOR,
+    const.CONF_BATTERY_OUT_SENSOR,
+    const.CONF_GRID_REWARDS_SENSOR,
 )
 
 
@@ -30,18 +33,34 @@ def test_emptied_field_is_not_refilled_by_the_schema():
     assert not [key for key in FIELDS if key in validated]
 
 
-def test_emptied_field_overrides_the_install_value():
+def _flow(data):
+    """An options flow as HA hands it out: handler is the entry id."""
     entry = MagicMock()
-    entry.data = {key: "old" for key in FIELDS}
+    entry.data = data
     entry.options = {}
-    hass = MagicMock()
-    hass.data = {}
     # Skip __init__: it reports a deprecation through HA's frame helper.
     flow = object.__new__(config_flow.BatteryOptimizerOptionsFlow)
     flow._config_entry = entry
-    flow.hass = hass
+    flow.handler = "entry_1"
+    flow.hass = MagicMock()
+    flow.hass.data = {}
+    flow.hass.config_entries.async_get_known_entry.return_value = entry
+    return flow
 
-    result = asyncio.run(flow.async_step_init({}))
 
-    merged = {**entry.data, **result["data"]}
+def test_emptied_field_overrides_the_install_value():
+    data = {key: "old" for key in FIELDS}
+
+    result = asyncio.run(_flow(data).async_step_init({}))
+
+    merged = {**data, **result["data"]}
     assert [merged[key] for key in FIELDS] == [""] * len(FIELDS)
+
+
+def test_emptied_number_overrides_the_install_value():
+    data = {const.CONF_BATTERY_INVESTMENT: 5000.0}
+
+    result = asyncio.run(_flow(data).async_step_init({}))
+
+    assert {**data, **result["data"]}[const.CONF_BATTERY_INVESTMENT] is None
+    assert const.CONF_PRECHARGE_PUBLISH_HOUR not in result["data"]
