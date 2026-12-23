@@ -2560,6 +2560,20 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 for e in restored["plan_slots"]
             ]
         )
+        # The saved plan starts at the slot of the last run, but every reader
+        # indexes slots[] by slot of day: fill the hours before it, as a normal
+        # run does with its untouched past slots.
+        self._last_result.slots[:0] = [
+            SlotPlan(
+                index=i,
+                action="none",
+                slot_value=0,
+                buy_price=0.0,
+                sell_price=0.0,
+                soc_after=restored["last_run_initial_soc"],
+            )
+            for i in range(self._last_result.slots[0].index)
+        ]
         # Last-known SoC guard: the last plan slot's projected end-SoC is the
         # most recent value the optimizer has.  Restoring it lets the SoC guard
         # fall back instead of skipping when Emaldo has not yet published its
