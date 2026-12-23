@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .const import (
     SLOT_NO_OVERRIDE,
@@ -1236,6 +1236,39 @@ def _plan_pv_sell_slots(
             start_slot, T_cutover, needed_kwh, remaining_solar[min(NOON_SLOT, n)],
         )
     return pv_slots
+
+
+def _plan_pv_sell_days(
+    cfg: BatteryConfig,
+    slots: list[SlotPlan],
+    solar_15min: list[float],
+    buy_prices: list[float],
+    sell_prices: list[float],
+    start_slot: int,
+    initial_soc_kwh: float,
+) -> list[bool]:
+    """Run _plan_pv_sell_slots() once per day of the horizon.
+
+    The strategy is a per-day one (selling stops by noon, and the same day's
+    solar has to refill the battery), so a two-day horizon is planned as two
+    days. Each later day starts from the SoC the day before ends at.
+    """
+    pv_flags: list[bool] = []
+    soc_kwh = initial_soc_kwh
+    for offset in range(0, len(slots), SLOTS_PER_DAY):
+        end = offset + SLOTS_PER_DAY
+        day = [replace(sp, index=sp.index - offset) for sp in slots[offset:end]]
+        solar = solar_15min[offset:end]
+        day_flags = _plan_pv_sell_slots(
+            cfg, day, solar, buy_prices[offset:end], sell_prices[offset:end],
+            start_slot=max(start_slot - offset, 0),
+            initial_soc_kwh=soc_kwh,
+            total_slots=len(day),
+        )
+        pv_flags += day_flags
+        _correct_soc_for_pv_sells(day, day_flags, solar, cfg)
+        soc_kwh = day[-1].soc_after * cfg.capacity_kwh / 100.0
+    return pv_flags
 
 
 def _correct_soc_for_pv_sells(
@@ -3220,11 +3253,10 @@ def optimize(
     # benchmark = "what the internal plan costs GIVEN our PV handling").
     pv_flags: list[bool] = [True] * n
     if enable_pv_strategy:
-        pv_flags = _plan_pv_sell_slots(
+        pv_flags = _plan_pv_sell_days(
             cfg, result_slots, solar_15min, buy_prices, sell_prices,
             start_slot=start_slot,
             initial_soc_kwh=current_soc_kwh,
-            total_slots=n,
         )
         _correct_soc_for_pv_sells(result_slots, pv_flags, solar_15min, cfg)
 
