@@ -1,5 +1,45 @@
 # Changes
 
+## Unreleased
+
+### Fix: a day-1 SoC dip no longer removes the next day's discharge (#50)
+
+With tomorrow's prices known the optimizer plans 192 slots. When the planned SoC dipped
+below the floor, the over-commit correction un-committed the cheapest discharge slot of
+the *whole horizon*, including slots after the dip. Those cannot raise the SoC at the dip,
+so they were removed one by one with no effect until an earlier slot finally came up: a
+plan starting the afternoon at a low SoC lost most of its next-day discharge, kept the
+night charge that was meant to feed it, and ended the horizon nearly full at a loss.
+
+- The correction now only trims discharge slots at or before the violation.
+- With the reporter's battery (15 kWh, 1.1 kW base load, 20 % SoC at 15:00) the plan goes
+  from 35 dropped discharge slots, 4 next-day discharge slots and a net of −6.5 to 15
+  dropped, 24 next-day slots and +6.6.
+- One-day (96-slot) plans are unchanged: they stay pinned to the validated single-horizon
+  planner by the release differential test.
+
+### Fix: first-install form shows labels for every field (#40)
+
+The first-install form and the options form show the same fields, but 25 of them had a
+label and help text in the options form only: the pre-charge group (including
+`precharge_publish_hour`), the cheap-price charge group, `vat_multiplier`,
+`solcast_tomorrow_sensor` and `solar_actual_sensor`. On a fresh install they appeared as
+raw keys. The labels are now present for the first-install form in all languages, and a
+test keeps the two sets in step.
+
+### Merged pull requests (#51, #52, #54, #55)
+
+- **Diagnostic sensors read data and options (#51).** The VAT, transfer fee, sales
+  commission, wear cost and solar balance sensors read `entry.options` only, so values
+  from the initial setup showed as the locale default until the options had been saved once.
+- **PV-sell SoC passes credit only the solar surplus (#52).** An idle slot credited the
+  battery with all solar instead of what is left after the house load, and a discharge
+  slot with a solar surplus subtracted the idle drain twice.
+- **README restructure (#54).** Contents, quick start, FAQ and troubleshooting; the
+  dashboard cards moved to `DASHBOARDS.md`.
+- **Battery Savings and Payback sensors (#55, #53).** Measured savings per 15-minute slot
+  against the cost without the battery, and the share of the battery investment earned back.
+
 ## v0.3.36
 
 ### Fixes from merged pull requests (#45, #46, #47, #48, #49)

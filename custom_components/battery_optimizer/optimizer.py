@@ -2861,7 +2861,24 @@ def optimize(
         # gate refuses 271 of 1036 offers; over the main randomized space
         # (seed 20261011, 1500 plans) it never fires, because there is
         # always a materially cheaper top-up site.
-        _trim_unit = buy_prices[dis_slots_a[0]] * cfg.discharge_efficiency
+        #
+        # Only a discharge slot at or before the violation can raise the
+        # trajectory there: the SoC at a slot depends on earlier slots only.
+        # Taking the cheapest slot of the whole horizon instead removed
+        # later (day-2) discharge that could not repair the dip, one slot
+        # per iteration, until an earlier slot finally came up (#50).
+        # first_dis <= violation, so a candidate always exists.
+        #
+        # Multi-day horizons only.  The one-day plan has the same blind spot
+        # (a cheaper slot after the dip is trimmed first), but it is pinned
+        # bit-for-bit to the validated single-horizon planner by the release
+        # differential test, so it keeps the global ranking.
+        _trim_slot = (
+            next(s for s in dis_slots_a if s <= violation)
+            if n > SLOTS_PER_DAY
+            else dis_slots_a[0]
+        )
+        _trim_unit = buy_prices[_trim_slot] * cfg.discharge_efficiency
         _fund_unit = (
             buy_prices[_topup] / cfg.charge_efficiency
             if _topup is not None else math.inf
@@ -2890,8 +2907,9 @@ def optimize(
             _topups += 1
             continue
         # Energy OUT — or funding it would cost more than the discharge it
-        # preserves.  Un-commit the cheapest committed discharge slot.
-        del plan_actions[dis_slots_a[0]]
+        # preserves.  Un-commit the cheapest committed discharge slot that
+        # can repair this violation.
+        del plan_actions[_trim_slot]
         _guard += 1
 
     if _guard or _topups:
