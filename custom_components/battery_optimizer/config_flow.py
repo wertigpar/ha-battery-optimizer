@@ -367,7 +367,7 @@ def _build_schema(
             **spot_sensor_field,
             vol.Optional(
                 CONF_CURRENCY,
-                default=d.get(CONF_CURRENCY, ""),
+                **form_default(d.get(CONF_CURRENCY, "")),
             ): str,
             vol.Required(
                 CONF_SOLAR_FORECAST_SOURCE,
@@ -488,7 +488,7 @@ def _build_schema(
             ): bool,
             vol.Optional(
                 CONF_LOAD_ENERGY_SENSOR,
-                default=d.get(CONF_LOAD_ENERGY_SENSOR, DEFAULT_LOAD_ENERGY_SENSOR),
+                **form_default(d.get(CONF_LOAD_ENERGY_SENSOR, DEFAULT_LOAD_ENERGY_SENSOR)),
             ): str,
             vol.Optional(
                 CONF_ENABLE_PV_STRATEGY,
@@ -519,8 +519,8 @@ def _build_schema(
             ): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=1.0)),
             vol.Optional(
                 CONF_SOLAR_ACTUAL_SENSOR,
-                default=d.get(
-                    CONF_SOLAR_ACTUAL_SENSOR, DEFAULT_SOLAR_ACTUAL_SENSOR
+                **form_default(
+                    d.get(CONF_SOLAR_ACTUAL_SENSOR, DEFAULT_SOLAR_ACTUAL_SENSOR)
                 ),
             ): str,
             # ── Full-battery third-party PV cut (issue #28; default-off) ──
@@ -543,17 +543,15 @@ def _build_schema(
             ): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=100.0)),
             vol.Optional(
                 CONF_GRID_IMPORT_SENSOR,
-                default=d.get(
-                    CONF_GRID_IMPORT_SENSOR, DEFAULT_GRID_IMPORT_SENSOR
+                **form_default(
+                    d.get(CONF_GRID_IMPORT_SENSOR, DEFAULT_GRID_IMPORT_SENSOR)
                 ),
-                description="Leave empty to auto-detect the grid import sensor from the linked Emaldo unit.",
             ): str,
             vol.Optional(
                 CONF_GRID_EXPORT_SENSOR,
-                default=d.get(
-                    CONF_GRID_EXPORT_SENSOR, DEFAULT_GRID_EXPORT_SENSOR
+                **form_default(
+                    d.get(CONF_GRID_EXPORT_SENSOR, DEFAULT_GRID_EXPORT_SENSOR)
                 ),
-                description="Leave empty to auto-detect the grid export sensor from the linked Emaldo unit.",
             ): str,
             vol.Optional(
                 CONF_RULE_RETENTION_DAYS,
@@ -1009,6 +1007,15 @@ class BatteryOptimizerConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
 
+_CLEARABLE_TEXT_FIELDS = (
+    CONF_CURRENCY,
+    CONF_LOAD_ENERGY_SENSOR,
+    CONF_SOLAR_ACTUAL_SENSOR,
+    CONF_GRID_IMPORT_SENSOR,
+    CONF_GRID_EXPORT_SENSOR,
+)
+
+
 class BatteryOptimizerOptionsFlow(OptionsFlowWithConfigEntry):
     """Handle options for Battery Optimizer."""
 
@@ -1054,6 +1061,10 @@ class BatteryOptimizerOptionsFlow(OptionsFlowWithConfigEntry):
                 user_input.pop(CONF_PRECHARGE_PUBLISH_HOUR, None)
             if is_blank(user_input.get(CONF_BATTERY_RANGE_LOW_MARKER)):
                 user_input.pop(CONF_BATTERY_RANGE_LOW_MARKER, None)
+            # An emptied text field is left out of user_input, and the merged
+            # config would then fall back to the value entered at install.
+            for key in _CLEARABLE_TEXT_FIELDS:
+                user_input.setdefault(key, "")
             return self.async_create_entry(title="", data=user_input)
 
         # Merge config entry data with any existing options

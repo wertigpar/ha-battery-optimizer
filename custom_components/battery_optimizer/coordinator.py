@@ -654,11 +654,8 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._runtime_state_restored = False
         self._locale = locale_money(
-            override=(
-                entry.options.get(CONF_CURRENCY)
-                or entry.data.get(CONF_CURRENCY)
-                or ""
-            ),
+            # Merged, so that an override cleared in the options ("") wins.
+            override={**entry.data, **entry.options}.get(CONF_CURRENCY) or "",
             ha_currency=getattr(self.hass.config, "currency", "") or "",
             time_zone=self.hass.config.time_zone or "",
             country=getattr(self.hass.config, "country", "") or "",
@@ -2880,7 +2877,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Which input decided the currency, plus the raw inputs (diagnostics)."""
         entry = self.config_entry
         override = (
-            entry.options.get(CONF_CURRENCY) or entry.data.get(CONF_CURRENCY) or ""
+            {**entry.data, **entry.options}.get(CONF_CURRENCY) or ""
         )
         ha_currency = getattr(self.hass.config, "currency", "") or ""
         time_zone = self.hass.config.time_zone or ""
