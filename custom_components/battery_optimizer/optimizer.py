@@ -1279,8 +1279,9 @@ def _correct_soc_for_pv_sells(
         # (soc_after already correct since no prior adjustments).
         # Recover the entering SoC by reversing the original slot's contribution.
         first_sp = next(sp for sp in slot_list if sp.index == first_sell)
-        solar_kwh = min(solar_15min[first_sell], cfg.max_charge_kw) * SLOT_DURATION_HOURS * cfg.charge_efficiency
-        soc = first_sp.soc_after * cap / 100.0 - solar_kwh  # approximate entering SoC
+        surplus_kw = min(max(0.0, solar_15min[first_sell] - cfg.base_load_kw), cfg.max_charge_kw)
+        surplus_kwh = surplus_kw * SLOT_DURATION_HOURS * cfg.charge_efficiency
+        soc = first_sp.soc_after * cap / 100.0 - surplus_kwh  # approximate entering SoC
 
     # Forward pass: recompute soc_after for every slot from first_sell onward.
     slot_map: dict[int, SlotPlan] = {sp.index: sp for sp in slot_list}
@@ -1292,8 +1293,6 @@ def _correct_soc_for_pv_sells(
 
         selling = not pv_slots[s]
         solar_kw = solar_15min[s] if s < len(solar_15min) else 0.0
-        charge_kw = min(solar_kw, cfg.max_charge_kw)
-        solar_kwh = charge_kw * SLOT_DURATION_HOURS * cfg.charge_efficiency
 
         if sp.action == "charge":
             # Grid charge: solar contribution doesn't change (charge slot not overridden).
@@ -1316,7 +1315,8 @@ def _correct_soc_for_pv_sells(
                 load_kwh = 0.0
                 if not selling:
                     surplus_kwh = min(-net_load, cfg.max_charge_kw) * SLOT_DURATION_HOURS * cfg.charge_efficiency
-                    soc = max(min(soc + surplus_kwh - cfg.idle_drain_per_slot_kwh, soc_max_kwh), 0.0)
+                    # The idle drain is subtracted once, below, for the whole slot.
+                    soc = min(soc + surplus_kwh, soc_max_kwh + cfg.idle_drain_per_slot_kwh)
             # Battery internal draw = delivered kWh / η_d, capped at the floor
             # marker (the discharge byte stops at soc_min).
             battery_draw = min(
@@ -1327,7 +1327,10 @@ def _correct_soc_for_pv_sells(
         else:
             # idle / none
             if not selling and solar_kw > cfg.base_load_kw:
-                net_kwh = solar_kwh - cfg.idle_drain_per_slot_kwh
+                # Only the surplus after the house load reaches the battery.
+                surplus_kw = min(solar_kw - cfg.base_load_kw, cfg.max_charge_kw)
+                surplus_kwh = surplus_kw * SLOT_DURATION_HOURS * cfg.charge_efficiency
+                net_kwh = surplus_kwh - cfg.idle_drain_per_slot_kwh
                 soc = max(min(soc + net_kwh, soc_max_kwh), 0.0)
             else:
                 soc = max(soc - cfg.idle_drain_per_slot_kwh, 0.0)
@@ -1809,8 +1812,6 @@ def _forward_soc_sim(
         sp = slot_map.get(s)
         selling = s >= selling_since
         solar_kw = solar_15min[s] if s < len(solar_15min) else 0.0
-        charge_kw = min(solar_kw, cfg.max_charge_kw)
-        solar_kwh = charge_kw * SLOT_DURATION_HOURS * cfg.charge_efficiency
         if sp is None:
             soc = max(soc - cfg.idle_drain_per_slot_kwh, 0.0)
             continue
@@ -1833,7 +1834,8 @@ def _forward_soc_sim(
                 load_kwh = 0.0
                 if not selling:
                     surplus_kwh = min(-net_load, cfg.max_charge_kw) * SLOT_DURATION_HOURS * cfg.charge_efficiency
-                    soc = max(min(soc + surplus_kwh - cfg.idle_drain_per_slot_kwh, soc_max_kwh), 0.0)
+                    # The idle drain is subtracted once, below, for the whole slot.
+                    soc = min(soc + surplus_kwh, soc_max_kwh + cfg.idle_drain_per_slot_kwh)
             battery_draw = min(
                 load_kwh / cfg.discharge_efficiency,
                 max(0.0, soc - soc_min_kwh),
@@ -1842,7 +1844,10 @@ def _forward_soc_sim(
         else:
             # idle / none
             if not selling and solar_kw > cfg.base_load_kw:
-                net_kwh = solar_kwh - cfg.idle_drain_per_slot_kwh
+                # Only the surplus after the house load reaches the battery.
+                surplus_kw = min(solar_kw - cfg.base_load_kw, cfg.max_charge_kw)
+                surplus_kwh = surplus_kw * SLOT_DURATION_HOURS * cfg.charge_efficiency
+                net_kwh = surplus_kwh - cfg.idle_drain_per_slot_kwh
                 soc = max(min(soc + net_kwh, soc_max_kwh), 0.0)
             else:
                 soc = max(soc - cfg.idle_drain_per_slot_kwh, 0.0)
