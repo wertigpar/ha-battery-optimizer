@@ -304,7 +304,9 @@ def _install_fake_homeassistant():
     sensor_mod.SensorDeviceClass = types.SimpleNamespace(
         TIMESTAMP="timestamp", MONETARY="monetary"
     )
-    sensor_mod.SensorStateClass = types.SimpleNamespace(MEASUREMENT="measurement")
+    sensor_mod.SensorStateClass = types.SimpleNamespace(
+        MEASUREMENT="measurement", TOTAL="total"
+    )
     components.sensor = sensor_mod
 
     helpers = types.ModuleType("homeassistant.helpers")
