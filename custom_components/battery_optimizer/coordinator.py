@@ -2056,6 +2056,9 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     # must not log an ERROR every five minutes forever.
     _STARTUP_MAX_FAILED_RUNS = 12
 
+    # Set by async_shutdown; a class default so it exists on every instance.
+    _shut_down: bool = False
+
     def _load_accuracy_history(self) -> list[dict]:
         """Load persisted accuracy history from the JSON sidecar file."""
         try:
@@ -3187,6 +3190,8 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # steady state forced sell depends on.  The forced-sell age gate reads
         # this timestamp instead.  Stamped on entry, so it also advances on a
         # run that bails out below.
+        if self._shut_down:
+            return None
         self._last_optimizer_attempt = dt_util.now()
         await self._maybe_sweep_expired_rules(reason)
         await self._restore_runtime_state()
@@ -3546,16 +3551,29 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 self._read_external_solar_kwh()
             )
 
+        # The entry may have been unloaded while this run was waiting.
+        if self._shut_down:
+            return result
+
         await self.hass.async_add_executor_job(self._save_runtime_state)
+        if self._shut_down:
+            return result
 
         # Push today (+ tomorrow if available) to Emaldo
         push_overrides = await self._push_schedule(result, self._last_result_tomorrow)
 
+        if self._shut_down:
+            return result
+
         # Start/stop emaldo manual selling for the forced-sell window
         await self._manage_manual_selling(result, dt_util.now())
+        if self._shut_down:
+            return result
 
         # Apply PV sell strategy (controls Emaldo third-party PV switch)
         await self._apply_pv_strategy(result)
+        if self._shut_down:
+            return result
 
         # Compute activated time window
         self._compute_activated_time(result, self._last_result_tomorrow)
@@ -6496,6 +6514,9 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def async_shutdown(self) -> None:
         """Clean up listeners."""
+        # A run already in flight must not push, sell or arm timers after this:
+        # after a reload a new coordinator owns the battery.
+        self._shut_down = True
         for unsub in self._unsub_pv_transitions:
             unsub()
         self._unsub_pv_transitions.clear()
