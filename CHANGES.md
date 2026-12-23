@@ -27,6 +27,37 @@ label and help text in the options form only: the pre-charge group (including
 raw keys. The labels are now present for the first-install form in all languages, and a
 test keeps the two sets in step.
 
+### Fixes from merged pull requests (#57, #58, #59, #60, #61, #62)
+
+- **Restored plan indexed by slot of day (#57).** The runtime state saves the plan from
+  the slot of the last run, so after a restart `slots[0]` was that slot, while every
+  reader (current action, SoC divergence check, SoC guard, cost capture, PV cut) indexes
+  by slot of day. Until the first new run they read a slot hours ahead, or nothing late in
+  the day. The restore now fills the earlier slots with `action="none"`.
+- **In-flight runs stop after unload (#58).** `async_shutdown` removed the listeners, but
+  a run already awaiting something carried on and could push a schedule, start a forced
+  sell and arm PV transition timers on a coordinator that no longer exists, next to the
+  new one after a reload. `run_optimizer` now returns once the coordinator is shut down.
+- **Solar surplus counted once in the grid-charge need (#59).** A discharge slot with
+  solar surplus has a negative net load; the surplus is already credited through the
+  solar-absorbed energy, but the slot was also summed into the discharge demand as a
+  negative value, so the plan could buy too little. Such a slot now counts as no demand.
+  This changes one-day plans too; the differential test against v0.3.21 applies the same
+  fix to the release source.
+- **An emptied text option stays empty (#60).** Currency, the load, solar, grid import
+  and export sensors, the battery in/out sensors and the grid rewards sensor were offered
+  as `default`, so an emptied field was filled in again, or fell back to the value entered
+  at install. They are now offered as a suggested value and stored as `""`; the optional
+  numbers (price publish hour, low marker, battery investment) are stored as `None` when
+  emptied.
+- **Changing the currency reloads the entry (#61).** Currency and the money defaults are
+  resolved once at setup, so a currency change in the options did nothing until a restart.
+- **PV selling planned for each day of a two-day horizon (#62).** The PV sell strategy
+  treats noon as slot 48 of the horizon, so with tomorrow's prices known tomorrow never got
+  sell slots, and its plan, SoC curve and cost assumed all solar charges the battery. The
+  strategy now runs once per day, each day starting from the SoC the previous one ends at.
+  Two-day plans change for installs with the PV sell strategy on.
+
 ### Merged pull requests (#51, #52, #54, #55)
 
 - **Diagnostic sensors read data and options (#51).** The VAT, transfer fee, sales
