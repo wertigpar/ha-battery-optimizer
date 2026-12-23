@@ -2870,6 +2870,19 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """Signed net/buy/sell totals for the current local day."""
         return day_totals(self.realized_cost_today_records)
 
+    def currency_override_changed(self) -> bool:
+        """True when the configured currency no longer matches the one in use.
+
+        The locale (currency and money defaults) is resolved once at setup, so
+        a changed currency takes effect only through a reload.
+        """
+        return locale_money(
+            override=self.config.get(CONF_CURRENCY) or "",
+            ha_currency=getattr(self.hass.config, "currency", "") or "",
+            time_zone=self.hass.config.time_zone or "",
+            country=getattr(self.hass.config, "country", "") or "",
+        ).currency != self.currency
+
     @property
     def currency(self) -> str:
         """The one currency this install operates in."""

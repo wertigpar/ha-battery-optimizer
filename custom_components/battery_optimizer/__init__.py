@@ -367,6 +367,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def _async_options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """Handle options/subentry update — refresh listeners and re-run optimizer."""
     coordinator: BatteryOptimizerCoordinator = hass.data[DOMAIN][entry.entry_id]
+    if coordinator.currency_override_changed():
+        # Currency and money defaults are read at setup, and the sensors keep
+        # their unit from then: rebuild the entry instead of refreshing.
+        await hass.config_entries.async_reload(entry.entry_id)
+        return
     coordinator.async_setup_listeners()
     _LOGGER.info("Battery Optimizer options updated, listeners refreshed")
     if coordinator._ha_started:
