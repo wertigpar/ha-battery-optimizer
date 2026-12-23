@@ -32,6 +32,7 @@ RECORDS = [
 def test_eager_restore_loads_sidecar_once():
     coord = object.__new__(BatteryOptimizerCoordinator)
     coord._cost_history = None
+    coord._savings = {"total": 0.0, "since": None, "slots": 0}
 
     async def fake_executor(fn, *args):
         return RECORDS
