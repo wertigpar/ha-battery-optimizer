@@ -469,6 +469,14 @@ class TestDefaultEquivalence(unittest.TestCase):
                         f"near-full battery",
                     )
 
+    def test_solar_surplus_is_counted_once_in_the_need(self):
+        """A discharge slot with surplus is no demand, not a negative one.
+
+        Its surplus already lowers the need through the solar-absorbed energy.
+        """
+        t = self._matrix_run(0.0, 2.0, 15.0, None)
+        self.assertAlmostEqual(t["grid_charge_needed"], 15.739, places=3)
+
     # -- layer 1: optimize() is invariant to the new inputs at 0.0 -------
     def test_default_output_ignores_solar_peak_and_ratio(self):
         """At 0.0 neither the solar peak nor the ratio may change anything.
@@ -690,6 +698,14 @@ class TestDefaultEquivalence(unittest.TestCase):
         if blob.returncode != 0 or not blob.stdout.strip():
             return None
 
+        # A later bug fix the release does not have: surplus on a discharge slot
+        # was subtracted from the grid-charge need a second time. Apply it to the
+        # release too, so this test keeps comparing the solar-aware weight only.
+        demand = "min(net_loads[s], cfg.max_discharge_kw) * SLOT_DURATION_HOURS / cfg.discharge_efficiency"
+        assert blob.stdout.count(demand) == 1
+        source = blob.stdout.replace(demand, f"max(0.0, {demand.split(' * ')[0]}) * "
+                                     + demand.split(" * ", 1)[1])
+
         pkg = types.ModuleType(pkg_name)
         pkg.__path__ = []  # required so `from .const import ...` resolves
         sys.modules[pkg_name] = pkg
@@ -705,7 +721,7 @@ class TestDefaultEquivalence(unittest.TestCase):
         live_const = (repo / "custom_components" / "battery_optimizer"
                       / "const.py").read_text()
         pkg.const = _exec(f"{pkg_name}.const", live_const)
-        pkg.optimizer = _exec(f"{pkg_name}.optimizer", blob.stdout)
+        pkg.optimizer = _exec(f"{pkg_name}.optimizer", source)
         return pkg.optimizer
 
     @staticmethod

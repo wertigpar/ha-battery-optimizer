@@ -2605,8 +2605,10 @@ def optimize(
     # Tier-1 discharges (#32) are refilled by the PV overflow by construction
     # (capped at it above), so they create no grid-charge need; counting them
     # here would buy at night exactly the energy PV supplies for free.
+    # A discharge slot with solar surplus has a negative net load. Its surplus
+    # is already in solar_actual, so here it must count as no demand.
     total_discharge_battery_kwh = sum(
-        min(net_loads[s], cfg.max_discharge_kw) * SLOT_DURATION_HOURS / cfg.discharge_efficiency
+        max(0.0, min(net_loads[s], cfg.max_discharge_kw)) * SLOT_DURATION_HOURS / cfg.discharge_efficiency
         for s, a in plan_actions.items() if a == "discharge" and s not in tier1_set
     )
     solar_actual = available_soc - current_soc_kwh
