@@ -781,3 +781,81 @@ def test_floor_guarantee_holds_across_the_random_plan_space():
         f"{len(violations)}/{RANDOM_PLANS} randomized plans violate the floor "
         f"guarantee; first: {violations[0]}"
     )
+
+# --------------------------------------------------------------------------
+# Issue #50: the trim must take a slot that can repair the violation
+# --------------------------------------------------------------------------
+
+
+def _issue_50_inputs():
+    """A winter afternoon start with tomorrow's prices known (issue #50).
+
+    15 kWh battery at 20 % with a 1.1 kW house load and no solar.  Day 1 has
+    an evening peak the battery cannot serve from 20 %, so the floor is
+    violated early on day 1.  Day 2 has a cheap night and a morning peak
+    that is worth a full charge.
+    """
+    day1 = [0.9] * 6 + [2.6, 3.0, 2.8] + [1.6] * 7 + [2.2, 3.1, 3.3, 3.0, 2.4] + [1.4, 1.1, 1.0]
+    day2 = [0.7, 0.6, 0.6, 0.6, 0.7, 0.9] + [2.9, 3.4, 3.2, 2.4] + [1.7] * 6 + [2.3, 3.0, 3.2, 2.9, 2.2] + [1.5, 1.2, 1.0]
+    buy = [p for hour in day1 + day2 for p in [hour] * 4]
+    sell = [max(p - 0.6, 0.0) * 0.8 for p in buy]
+    cfg = opt.BatteryConfig(
+        capacity_kwh=15.0, max_charge_kw=5.0, max_discharge_kw=5.0,
+        charge_efficiency=0.9, discharge_efficiency=0.9,
+        soc_min=15.0, soc_max=100.0, soc_recovery_buffer_pct=5.0,
+        wear_cost_per_kwh=0.34, idle_power_kw=0.1, base_load_kw=1.1,
+        vat_multiplier=1.0, transfer_fee_buy=0.0, sales_commission=0.0,
+    )
+    return buy, sell, [0.0] * TWO_DAY, cfg
+
+
+DAY2_MORNING_PEAK = range(DAY + 24, DAY + 36)   # 06:00-09:00 on day 2
+
+
+def test_day_one_violation_does_not_cost_the_day_two_discharge():
+    """A dip on day 1 is repaired with day-1 slots, not with day-2 ones.
+
+    The trim used to take the cheapest discharge slot of the whole horizon.
+    Day 2's slots come after the dip and cannot raise it, so they were
+    removed one by one with no effect: this plan kept 4 of its day-2
+    discharge slots, charged 11 slots overnight for nothing, ended the
+    horizon at 79 % and lost money.
+    """
+    buy, sell, solar, cfg = _issue_50_inputs()
+    result = opt.optimize(
+        buy, sell, solar, cfg,
+        start_slot=60, initial_soc_pct=20.0, total_slots=TWO_DAY,
+    )
+
+    morning = [s for s in _actions(result, "discharge") if s in DAY2_MORNING_PEAK]
+    assert len(morning) == len(DAY2_MORNING_PEAK), (
+        f"day-2 morning peak not served: {morning}"
+    )
+    assert result.net_profit > 0
+    _assert_floor_held(result, cfg, "issue 50")
+
+
+def test_trimmed_slots_all_come_before_the_last_violation():
+    """Every slot the guard removes sits at or before a slot that dipped."""
+    buy, sell, solar, cfg = _issue_50_inputs()
+    before, after, _ = _run_arrays(
+        buy, sell, solar, cfg,
+        initial_soc_pct=20.0, total_slots=TWO_DAY, start_slot=60,
+    )
+    removed = sorted(
+        s for s, a in before.items()
+        if a == "discharge" and after.get(s) != "discharge"
+    )
+    assert removed, "precondition: the guard trims this plan"
+
+    traj = opt._simulate_soc_trajectory(
+        before, [cfg.base_load_kw] * TWO_DAY, solar, cfg,
+        start_slot=60, initial_soc_kwh=cfg.capacity_kwh * 0.20,
+        total_slots=TWO_DAY,
+    )
+    floor = _floor_kwh(cfg)
+    first_dis = min(s for s, a in before.items() if a == "discharge")
+    last_dip = max(s for s in range(first_dis, TWO_DAY) if traj[s] < floor)
+    assert removed[-1] <= last_dip, (
+        f"removed {removed[-1]}, but the plan never dips after {last_dip}"
+    )

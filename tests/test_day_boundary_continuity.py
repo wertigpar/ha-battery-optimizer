@@ -160,8 +160,18 @@ def test_no_soc_step_across_day_boundary_when_precharge_fires():
         "pre-charge must lift today's end SoC or this test proves nothing"
     )
 
+    # The two values are one slot apart, so the first slot of tomorrow may
+    # move the SoC by what one slot physically can.  That slot is a discharge
+    # slot (the plan keeps its day-2 discharge, #50): base load through the
+    # discharge efficiency plus the idle drain, about 1.04 points here.  The
+    # 0.1 covers the one-decimal rounding of both values.
+    cfg = _cfg()
+    one_slot = (
+        cfg.base_load_kw * 0.25 / cfg.discharge_efficiency
+        + cfg.idle_drain_per_slot_kwh
+    ) / cfg.capacity_kwh * 100.0
     step = today.slots[-1].soc_after - tomorrow.slots[0].soc_after
-    assert abs(step) < 1.0, (
+    assert abs(step) <= one_slot + 0.1, (
         f"SoC steps {step:+.1f} points across midnight with no physical cause"
     )
 

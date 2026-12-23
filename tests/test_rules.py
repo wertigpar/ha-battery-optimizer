@@ -205,6 +205,32 @@ class MaskTests(unittest.TestCase):
         self.assertEqual(sources[40], "internal")
         self.assertEqual(sources[0], "optimizer")
 
+    def test_forced_discharge_window_keeps_the_night_charge(self):
+        """A discharge rule only rewrites its own window (#43, finding 2).
+
+        The optimizer plans before the rules are applied, so an evening
+        discharge rule cannot take away the charge slots it planned for the
+        night.  (The report coincided with the stale Emaldo price feed of
+        finding 3, which does collapse the charging.)
+        """
+        opt = [128] * 96
+        for s in range(8, 20):          # 02:00-05:00 night charge to 100 %
+            opt[s] = 100
+        rules = [
+            default_rule(),
+            weekday_rule([0], "17:00", "20:00", action="discharge", soc=15),
+        ]
+        winners = rules_mod.expand_day(rules, date(2026, 8, 17))
+        masked, _, sources, _ = rules_mod.mask_plan(opt, [True] * 96, winners)
+        window = range(68, 80)          # 17:00-20:00
+        for s in range(96):
+            if s in window:
+                self.assertEqual(masked[s], 256 - 15)
+                self.assertEqual(sources[s], "user")
+            else:
+                self.assertEqual(masked[s], opt[s])
+                self.assertEqual(sources[s], "optimizer")
+
     def test_pv_mask_inherit_sell_charge(self):
         opt = [128] * 96
         pv = [True] * 96
