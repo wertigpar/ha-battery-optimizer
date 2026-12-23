@@ -1,31 +1,6 @@
 # Changes
 
-## Unreleased
-
-### Fix: a day-1 SoC dip no longer removes the next day's discharge (#50)
-
-With tomorrow's prices known the optimizer plans 192 slots. When the planned SoC dipped
-below the floor, the over-commit correction un-committed the cheapest discharge slot of
-the *whole horizon*, including slots after the dip. Those cannot raise the SoC at the dip,
-so they were removed one by one with no effect until an earlier slot finally came up: a
-plan starting the afternoon at a low SoC lost most of its next-day discharge, kept the
-night charge that was meant to feed it, and ended the horizon nearly full at a loss.
-
-- The correction now only trims discharge slots at or before the violation.
-- With the reporter's battery (15 kWh, 1.1 kW base load, 20 % SoC at 15:00) the plan goes
-  from 35 dropped discharge slots, 4 next-day discharge slots and a net of −6.5 to 15
-  dropped, 24 next-day slots and +6.6.
-- One-day (96-slot) plans are unchanged: they stay pinned to the validated single-horizon
-  planner by the release differential test.
-
-### Fix: first-install form shows labels for every field (#40)
-
-The first-install form and the options form show the same fields, but 25 of them had a
-label and help text in the options form only: the pre-charge group (including
-`precharge_publish_hour`), the cheap-price charge group, `vat_multiplier`,
-`solcast_tomorrow_sensor` and `solar_actual_sensor`. On a fresh install they appeared as
-raw keys. The labels are now present for the first-install form in all languages, and a
-test keeps the two sets in step.
+## v0.3.38
 
 ### Fixes from merged pull requests (#57, #58, #59, #60, #61, #62)
 
@@ -57,6 +32,35 @@ test keeps the two sets in step.
   sell slots, and its plan, SoC curve and cost assumed all solar charges the battery. The
   strategy now runs once per day, each day starting from the SoC the previous one ends at.
   Two-day plans change for installs with the PV sell strategy on.
+
+## v0.3.37
+
+The manifest in this release still reported version 0.3.36; the release tag is v0.3.37.
+
+### Fix: a day-1 SoC dip no longer removes the next day's discharge (#50)
+
+With tomorrow's prices known the optimizer plans 192 slots. When the planned SoC dipped
+below the floor, the over-commit correction un-committed the cheapest discharge slot of
+the *whole horizon*, including slots after the dip. Those cannot raise the SoC at the dip,
+so they were removed one by one with no effect until an earlier slot finally came up: a
+plan starting the afternoon at a low SoC lost most of its next-day discharge, kept the
+night charge that was meant to feed it, and ended the horizon nearly full at a loss.
+
+- The correction now only trims discharge slots at or before the violation.
+- With the reporter's battery (15 kWh, 1.1 kW base load, 20 % SoC at 15:00) the plan goes
+  from 35 dropped discharge slots, 4 next-day discharge slots and a net of −6.5 to 15
+  dropped, 24 next-day slots and +6.6.
+- One-day (96-slot) plans are unchanged: they stay pinned to the validated single-horizon
+  planner by the release differential test.
+
+### Fix: first-install form shows labels for every field (#40)
+
+The first-install form and the options form show the same fields, but 25 of them had a
+label and help text in the options form only: the pre-charge group (including
+`precharge_publish_hour`), the cheap-price charge group, `vat_multiplier`,
+`solcast_tomorrow_sensor` and `solar_actual_sensor`. On a fresh install they appeared as
+raw keys. The labels are now present for the first-install form in all languages, and a
+test keeps the two sets in step.
 
 ### Merged pull requests (#51, #52, #54, #55)
 
