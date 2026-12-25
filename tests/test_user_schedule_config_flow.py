@@ -12,6 +12,8 @@ from custom_components.battery_optimizer.config_flow import (
 )
 from custom_components.battery_optimizer.const import DEFAULT_RULE_LABEL, DOMAIN
 
+from . import serialise_schema
+
 # These tests exercise the flow via a minimal mock config entry because
 # the repo's test setup is not a full pytest-homeassistant-custom-component
 # environment.  Core-integration-level coverage is out of scope here; the
@@ -205,7 +207,7 @@ def test_flow_create_success():
     assert result["data"]["soc_target"] == 90
     assert set(result["data"].keys()) == {
         "level", "days", "start_date", "end_date", "start_time", "end_time",
-        "action", "soc_target", "pv_sell", "label",
+        "action", "soc_target", "pv_sell", "label", "enabled",
     }
 
 
@@ -530,6 +532,7 @@ def test_reconfigure_schema_roundtrips_stored_values():
         form_values.pop("level")
         if stored["action"] not in ("charge", "discharge"):
             form_values.pop("soc_target")
+            form_values.pop("pv_sell")
         validated = schema(form_values)  # must not raise vol.Invalid
         assert "level" not in validated
         if stored["action"] in ("charge", "discharge"):
@@ -555,7 +558,9 @@ def test_reconfigure_schema_roundtrips_stored_values():
     stored = dict(entry.subentries["i1"].data)
     form_data = {
         k: v for k, v in stored.items()
-        if k not in ("action", "soc_target", "level", "start_date", "end_date")
+        if k not in (
+            "action", "soc_target", "pv_sell", "level", "start_date", "end_date",
+        )
     }
     form_data["days"] = defaults["days"]
     result["data_schema"](form_data)  # must not raise
@@ -942,22 +947,17 @@ def test_ensure_device_subentry_handles_none_binding():
 
 
 def test_rule_schema_serializes_for_frontend():
-    """The form schema must survive voluptuous_serialize conversion —
+    """The form schema must survive the frontend serialisation —
     HA's flow framework converts every submitted schema to JSON and 500s
     on unconvertible validators (real-HA bug: ensure_list/Any(None,last)).
     Each level renders only its own fields; level/action live on the menu
     routes, so neither appears in the form.
     """
-    import voluptuous_serialize
-    from homeassistant.helpers import config_validation as cv
-
     from custom_components.battery_optimizer.config_flow import _rule_schema
 
     # weekday charge: days but no date fields
     schema = _rule_schema({}, action="charge", level="weekday")
-    out = voluptuous_serialize.convert(
-        schema, custom_serializer=cv.custom_serializer
-    )
+    out = serialise_schema(schema)
     # every field converts; the weekdays field is a modern selector
     entries = {entry["name"]: entry for entry in out}
     assert set(entries) == {
@@ -970,9 +970,7 @@ def test_rule_schema_serializes_for_frontend():
     # date level: DateSelector fields survive serialization (None-first
     # vol.Any is the classic 500 source) and render as date selectors
     date_schema = _rule_schema({}, action="idle", level="date")
-    date_out = voluptuous_serialize.convert(
-        date_schema, custom_serializer=cv.custom_serializer
-    )
+    date_out = serialise_schema(date_schema)
     date_entries = {entry["name"]: entry for entry in date_out}
     assert set(date_entries) == {
         "label", "start_date", "end_date", "start_time", "end_time", "pv_sell",
@@ -982,9 +980,7 @@ def test_rule_schema_serializes_for_frontend():
 
     # default level: neither days nor dates
     default_schema = _rule_schema({}, action="optimizer", level="default")
-    default_out = voluptuous_serialize.convert(
-        default_schema, custom_serializer=cv.custom_serializer
-    )
+    default_out = serialise_schema(default_schema)
     assert set(entry["name"] for entry in default_out) == {
         "label", "start_time", "end_time", "pv_sell",
     }
@@ -1007,16 +1003,11 @@ def test_rule_schema_serializes_for_frontend():
 
 def test_rule_schema_idle_has_no_soc_target_field():
     """Idle (and original/optimizer) schemas omit the soc_target field."""
-    import voluptuous_serialize
-    from homeassistant.helpers import config_validation as cv
-
     from custom_components.battery_optimizer.config_flow import _rule_schema
 
     for action in ("idle", "original", "optimizer"):
         schema = _rule_schema({}, action=action)
-        out = voluptuous_serialize.convert(
-            schema, custom_serializer=cv.custom_serializer
-        )
+        out = serialise_schema(schema)
         entries = {entry["name"]: entry for entry in out}
         assert "soc_target" not in entries, action
         assert "soc_target" not in {
@@ -1160,7 +1151,9 @@ def test_rule_enabled_switch_reflects_and_toggles():
     )
     entry = MagicMock(spec=ConfigEntry)
     entry.entry_id = "entry_1"
+    entry.subentries = {"s1": sub}
     coord = MagicMock(spec=BatteryOptimizerCoordinator)
+    coord._entry = entry
     coord.set_rule_enabled = AsyncMock()
 
     sw = RuleEnabledSwitch(coord, entry, sub)
