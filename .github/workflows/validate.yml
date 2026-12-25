@@ -26,9 +26,11 @@ jobs:
         with:
           python-version: "3.14"
       # Recent Home Assistant needs Python 3.14. pytest-socket provides
-      # the socket_enabled fixture used in tests/test_push_retry.py, and
-      # the annotate plugin shows each failing test inline on the PR.
-      - run: pip install homeassistant pytest pytest-socket pytest-github-actions-annotate-failures
+      # the socket_enabled fixture used in tests/test_push_retry.py,
+      # voluptuous-serialize is what the frontend converts form schemas
+      # with (tests/test_user_schedule_config_flow.py), and the annotate
+      # plugin shows each failing test inline on the PR.
+      - run: pip install homeassistant voluptuous-serialize pytest pytest-socket pytest-github-actions-annotate-failures
       - run: pytest -q
 
   hassfest:

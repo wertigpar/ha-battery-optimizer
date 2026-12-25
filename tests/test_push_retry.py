@@ -163,9 +163,9 @@ def test_stale_stream_all_attempts_fail_still_returns_overrides(sleep_mock) -> N
     assert "Failed to push schedule to Emaldo" in str(
         logger.error.call_args_list[0].args[0]
     )
-    assert "failed on all 3 attempt(s)" in str(
-        logger.error.call_args_list[3].args[0]
-    )
+    # The count is a logging argument, not part of the template.
+    summary = logger.error.call_args_list[3].args
+    assert "failed on all 3 attempt(s)" in summary[0] % summary[1:]
     assert coord._last_push_ok_at is None
     assert coord._push_fail_streak == 1
     assert coord._last_push_fail_at is not None
