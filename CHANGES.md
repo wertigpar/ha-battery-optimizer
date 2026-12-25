@@ -1,6 +1,6 @@
 # Changes
 
-## Unreleased
+## v0.3.39
 
 ### Fix: the first checkpoint after midnight builds the new day's plan (#64)
 
@@ -13,6 +13,13 @@ planned for those hours was missed.
 
 - A plan made on an earlier date now always counts as stale, so the first checkpoint after
   midnight replans.
+
+### Tests run in CI (#63, #65)
+
+The `Validate` workflow now runs the unit tests on every push and pull request, on Python
+3.14 with the current Home Assistant. The tests that no longer matched the code were brought
+up to date (weekday names in the rule form, the per-entry device identity, the `enabled`
+field, and the form serialisation current Home Assistant uses); no integration code changed.
 
 ## v0.3.38
 
