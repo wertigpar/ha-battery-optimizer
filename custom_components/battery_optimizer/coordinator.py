@@ -4120,10 +4120,22 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def _should_reoptimize(self, current_soc: float | None, cfg: BatteryConfig) -> bool:
         """Check if conditions changed enough to warrant re-optimization.
 
-        Returns True if SoC deviation > 10% from planned, or if no previous
-        result exists.
+        Returns True if SoC deviation > 10% from planned, if no previous
+        result exists, or if the previous result was planned on an earlier day.
         """
         if self._last_result is None or current_soc is None:
+            return True
+
+        # Issue #64: slots[] is indexed by slot of day, so a plan made on an
+        # earlier date answers for yesterday's slots.  Nothing else forces a
+        # run after midnight (tomorrow's prices are not known yet), so without
+        # this the first plan of the day waited for a 10-point SoC drift.
+        last_run = getattr(self, "_last_run", None)
+        if last_run is not None and last_run.date() != dt_util.now().date():
+            _LOGGER.info(
+                "Last plan is from %s — re-optimizing for the new day",
+                last_run.date(),
+            )
             return True
 
         now_slot = _current_slot_index()

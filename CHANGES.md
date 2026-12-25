@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+### Fix: the first checkpoint after midnight builds the new day's plan (#64)
+
+After midnight tomorrow's prices are no longer known, so since #47 a price update does not
+force a run, and the 00:01 and interval checkpoints run unforced. The unforced check read
+the current slot from the last plan without looking at the day it was made for: yesterday's
+plan answered with a past slot, and a new plan was only built once the SoC had drifted more
+than 10 points or the idle-gap check fired. That could take hours, and a night charge
+planned for those hours was missed.
+
+- A plan made on an earlier date now always counts as stale, so the first checkpoint after
+  midnight replans.
+
 ## v0.3.38
 
 ### Fixes from merged pull requests (#57, #58, #59, #60, #61, #62)
