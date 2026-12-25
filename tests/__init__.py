@@ -476,3 +476,19 @@ def _remove_fake_homeassistant():
     for name in list(sys.modules):
         if name == "homeassistant" or name.startswith("homeassistant."):
             del sys.modules[name]
+
+
+def serialise_schema(schema):
+    """Convert a form schema the way Home Assistant does for the frontend.
+
+    Home Assistant 2026.10+ validates with probatio and serialises with
+    ``probatio.to_field_list``; older versions use ``voluptuous_serialize``.
+    Needs a real Home Assistant install.
+    """
+    from homeassistant.helpers import config_validation as cv
+
+    try:
+        from probatio import to_field_list as convert
+    except ImportError:
+        from voluptuous_serialize import convert
+    return convert(schema, custom_serializer=cv.custom_serializer)

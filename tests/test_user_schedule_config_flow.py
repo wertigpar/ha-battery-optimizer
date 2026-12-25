@@ -12,6 +12,8 @@ from custom_components.battery_optimizer.config_flow import (
 )
 from custom_components.battery_optimizer.const import DEFAULT_RULE_LABEL, DOMAIN
 
+from . import serialise_schema
+
 # These tests exercise the flow via a minimal mock config entry because
 # the repo's test setup is not a full pytest-homeassistant-custom-component
 # environment.  Core-integration-level coverage is out of scope here; the
@@ -115,7 +117,7 @@ def test_flow_create_returns_abort_on_overlap():
     assert form["step_id"] == "detail_idle"
 
     user_input = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "12:00", "end_time": "20:00",
         "soc_target": None, "pv_sell": "inherit", "label": "New",
     }
@@ -193,7 +195,7 @@ def test_flow_create_success():
     assert form["type"] == "form"
 
     user_input = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "17:00", "end_time": "19:00",
         "soc_target": 90, "pv_sell": "inherit", "label": "New",
     }
@@ -205,7 +207,7 @@ def test_flow_create_success():
     assert result["data"]["soc_target"] == 90
     assert set(result["data"].keys()) == {
         "level", "days", "start_date", "end_date", "start_time", "end_time",
-        "action", "soc_target", "pv_sell", "label",
+        "action", "soc_target", "pv_sell", "label", "enabled",
     }
 
 
@@ -258,7 +260,7 @@ def test_framework_roundtrip_routes_menu_to_detail_steps():
 
     # form submit -> framework calls async_step_detail_charge(user_input)
     user_input = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "17:00", "end_time": "19:00",
         "soc_target": 100, "pv_sell": "inherit", "label": "New",
     }
@@ -299,7 +301,7 @@ def test_framework_roundtrip_reconfigure_updates_not_creates():
     assert form["step_id"] == "detail_idle"
 
     user_input = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "07:00", "end_time": "20:00",
         "soc_target": None, "pv_sell": "inherit", "label": "Existing",
     }
@@ -336,7 +338,7 @@ def test_flow_idle_detail_has_no_soc_target():
 
     # submit without soc_target -> stored rule has soc_target None
     user_input = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "17:00", "end_time": "19:00",
         "pv_sell": "inherit", "label": "Idle",
     }
@@ -400,7 +402,7 @@ def test_reconfigure_success():
     assert form["type"] == "form"
 
     user_input = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "07:00", "end_time": "20:00",
         "soc_target": None, "pv_sell": "inherit", "label": "Existing",
     }
@@ -435,7 +437,7 @@ def test_reconfigure_edit_excludes_self_from_overlap():
     form = asyncio.run(flow.async_step_idle(None))
     assert form["type"] == "form"
     moving = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "12:00", "end_time": "20:00",
         "soc_target": None, "pv_sell": "inherit", "label": "A",
     }
@@ -448,7 +450,7 @@ def test_reconfigure_edit_excludes_self_from_overlap():
     # itself and be rejected.
     flow = _make_reconfigure_flow(entry, "s2")
     unchanged = {
-        "days": [0], "start_date": None, "end_date": None,
+        "days": ["monday"], "start_date": None, "end_date": None,
         "start_time": "17:00", "end_time": "19:00",
         "soc_target": None, "pv_sell": "inherit", "label": "B",
     }
@@ -463,13 +465,16 @@ def test_reconfigure_schema_roundtrips_stored_values():
     HA's FlowManager applies ``data_schema(user_input)`` on EVERY submit
     (data_entry_flow._async_handle_step), and the reconfigure form is
     pre-populated from the stored ``subentry.data``.  Stored weekdays are
-    ints (0=Mon..6=Sun) but the form's SelectSelector works in strings,
-    so the schema must (a) convert stored int day defaults to the
-    selector's string values and (b) accept the frontend's string day
-    values on submit.  The other stored values (``None`` dates,
+    ints (0=Mon..6=Sun) but the form's SelectSelector works in day names
+    (WEEKDAY_KEYS), so the schema must (a) convert stored int day defaults
+    to the selector's day names and (b) accept the frontend's day names
+    on submit.  The other stored values (``None`` dates,
     ``None`` soc_target, ``level='default'``) must still validate as-is.
     """
-    from custom_components.battery_optimizer.config_flow import _rule_schema
+    from custom_components.battery_optimizer.config_flow import (
+        WEEKDAY_KEYS,
+        _rule_schema,
+    )
 
     shapes = [
         # (a) weekday charge rule — soc_target set
@@ -501,7 +506,7 @@ def test_reconfigure_schema_roundtrips_stored_values():
         schema = _rule_schema(
             stored, action=stored["action"], level=stored["level"]
         )
-        # stored int days become the selector's string defaults; only
+        # stored int days become the selector's day-name defaults; only
         # weekday rules expose the days field at all
         form_defaults = {
             key.schema: key.default()
@@ -509,17 +514,17 @@ def test_reconfigure_schema_roundtrips_stored_values():
             if key.default is not None
         }
         if stored["level"] == "weekday":
-            assert form_defaults["days"] == [str(x) for x in stored["days"]]
+            assert form_defaults["days"] == [WEEKDAY_KEYS[x] for x in stored["days"]]
         else:
             assert "days" not in form_defaults
-        # frontend submits the form values back -> days are strings; the
+        # frontend submits the form values back -> days are names; the
         # action/level keys come from the menu routes, and soc_target only
         # exists in the charge/discharge schemas
         form_values = dict(stored)
         if stored["level"] != "weekday":
             form_values.pop("days")
         else:
-            form_values["days"] = form_defaults["days"]  # ints -> strings
+            form_values["days"] = form_defaults["days"]  # ints -> names
         if stored["level"] != "date":
             form_values.pop("start_date")
             form_values.pop("end_date")
@@ -527,6 +532,7 @@ def test_reconfigure_schema_roundtrips_stored_values():
         form_values.pop("level")
         if stored["action"] not in ("charge", "discharge"):
             form_values.pop("soc_target")
+            form_values.pop("pv_sell")
         validated = schema(form_values)  # must not raise vol.Invalid
         assert "level" not in validated
         if stored["action"] in ("charge", "discharge"):
@@ -537,7 +543,7 @@ def test_reconfigure_schema_roundtrips_stored_values():
             assert validated["end_date"] is None
 
     # Framework path: the reconfigure form's own data_schema must accept
-    # the frontend-shaped values (string days) on the next submit.
+    # the frontend-shaped values (day names) on the next submit.
     entry = make_entry()
     entry.subentries = {"i1": shapes[1]}
     flow = _make_reconfigure_flow(entry, "i1")
@@ -552,7 +558,9 @@ def test_reconfigure_schema_roundtrips_stored_values():
     stored = dict(entry.subentries["i1"].data)
     form_data = {
         k: v for k, v in stored.items()
-        if k not in ("action", "soc_target", "level", "start_date", "end_date")
+        if k not in (
+            "action", "soc_target", "pv_sell", "level", "start_date", "end_date",
+        )
     }
     form_data["days"] = defaults["days"]
     result["data_schema"](form_data)  # must not raise
@@ -773,7 +781,7 @@ def test_ensure_device_subentry_creates_and_binds():
 
     # get_or_create is called WITHOUT config_subentry_id
     assert dev_reg.async_get_or_create.call_args.kwargs["identifiers"] == {
-        (DOMAIN, "dev_1")
+        (DOMAIN, entry.entry_id)
     }
     assert "config_subentry_id" not in dev_reg.async_get_or_create.call_args.kwargs
 
@@ -939,26 +947,22 @@ def test_ensure_device_subentry_handles_none_binding():
 
 
 def test_rule_schema_serializes_for_frontend():
-    """The form schema must survive voluptuous_serialize conversion —
+    """The form schema must survive the frontend serialisation —
     HA's flow framework converts every submitted schema to JSON and 500s
     on unconvertible validators (real-HA bug: ensure_list/Any(None,last)).
     Each level renders only its own fields; level/action live on the menu
     routes, so neither appears in the form.
     """
-    import voluptuous_serialize
-    from homeassistant.helpers import config_validation as cv
-
     from custom_components.battery_optimizer.config_flow import _rule_schema
 
     # weekday charge: days but no date fields
     schema = _rule_schema({}, action="charge", level="weekday")
-    out = voluptuous_serialize.convert(
-        schema, custom_serializer=cv.custom_serializer
-    )
+    out = serialise_schema(schema)
     # every field converts; the weekdays field is a modern selector
     entries = {entry["name"]: entry for entry in out}
     assert set(entries) == {
         "label", "days", "start_time", "end_time", "soc_target", "pv_sell",
+        "enabled",
     }
     days_entry = entries["days"]
     assert days_entry.get("type") is None  # selector-based, not legacy type
@@ -967,53 +971,44 @@ def test_rule_schema_serializes_for_frontend():
     # date level: DateSelector fields survive serialization (None-first
     # vol.Any is the classic 500 source) and render as date selectors
     date_schema = _rule_schema({}, action="idle", level="date")
-    date_out = voluptuous_serialize.convert(
-        date_schema, custom_serializer=cv.custom_serializer
-    )
+    date_out = serialise_schema(date_schema)
     date_entries = {entry["name"]: entry for entry in date_out}
     assert set(date_entries) == {
-        "label", "start_date", "end_date", "start_time", "end_time", "pv_sell",
+        "label", "start_date", "end_date", "start_time", "end_time", "enabled",
     }
     assert "date" in date_entries["start_date"].get("selector", {})
     assert "date" in date_entries["end_date"].get("selector", {})
 
     # default level: neither days nor dates
     default_schema = _rule_schema({}, action="optimizer", level="default")
-    default_out = voluptuous_serialize.convert(
-        default_schema, custom_serializer=cv.custom_serializer
-    )
+    default_out = serialise_schema(default_schema)
     assert set(entry["name"] for entry in default_out) == {
-        "label", "start_time", "end_time", "pv_sell",
+        "label", "start_time", "end_time", "enabled",
     }
 
-    # and the schema accepts the frontend's string day values
-    assert schema({"days": ["0", "3"], "start_time": "07:00",
+    # and the schema accepts the frontend's day names
+    assert schema({"days": ["monday", "thursday"], "start_time": "07:00",
                    "end_time": "17:00",
                    "soc_target": None, "pv_sell": "inherit", "label": ""})
-    # edit path: stored int day defaults convert to selector strings
-    # (SelectSelector only accepts str option values, so ints validate
-    # only through the defaults conversion, not the field itself)
+    # edit path: stored int day defaults convert to the selector's day
+    # names (SelectSelector only accepts str option values, so ints
+    # validate only through the defaults conversion, not the field itself)
     edit = _rule_schema({"days": [0, 3]}, action="charge", level="weekday")
     form_defaults = {
         key.schema: key.default()
         for key in edit.schema
         if key.default is not None
     }
-    assert form_defaults["days"] == ["0", "3"]
+    assert form_defaults["days"] == ["monday", "thursday"]
 
 
 def test_rule_schema_idle_has_no_soc_target_field():
     """Idle (and original/optimizer) schemas omit the soc_target field."""
-    import voluptuous_serialize
-    from homeassistant.helpers import config_validation as cv
-
     from custom_components.battery_optimizer.config_flow import _rule_schema
 
     for action in ("idle", "original", "optimizer"):
         schema = _rule_schema({}, action=action)
-        out = voluptuous_serialize.convert(
-            schema, custom_serializer=cv.custom_serializer
-        )
+        out = serialise_schema(schema)
         entries = {entry["name"]: entry for entry in out}
         assert "soc_target" not in entries, action
         assert "soc_target" not in {
@@ -1054,19 +1049,22 @@ def test_read_user_rules_skips_disabled():
     from unittest.mock import MagicMock
 
     enabled = ConfigSubentry(
-        subentry_id="s_on", subentry_type="rule",
+        subentry_id="s_on", subentry_type="rule", title="On",
+        unique_id="s_on",
         data={"level": "weekday", "days": [0], "start_time": "07:00",
               "end_time": "17:00", "action": "charge", "soc_target": 80,
               "pv_sell": "inherit", "label": "On", "enabled": True},
     )
     disabled = ConfigSubentry(
-        subentry_id="s_off", subentry_type="rule",
+        subentry_id="s_off", subentry_type="rule", title="Off",
+        unique_id="s_off",
         data={"level": "weekday", "days": [1], "start_time": "08:00",
               "end_time": "18:00", "action": "charge", "soc_target": 80,
               "pv_sell": "inherit", "label": "Off", "enabled": False},
     )
     default_rule = ConfigSubentry(
-        subentry_id="s_def", subentry_type="rule",
+        subentry_id="s_def", subentry_type="rule", title="Default",
+        unique_id="s_def",
         data={"level": "default", "days": [], "start_time": "00:00",
               "end_time": "24:00", "action": "optimizer", "soc_target": None,
               "pv_sell": "inherit", "label": "Default", "enabled": True},
@@ -1146,21 +1144,25 @@ def test_rule_enabled_switch_reflects_and_toggles():
     import asyncio
 
     sub = ConfigSubentry(
-        subentry_id="s1", subentry_type="rule",
+        subentry_id="s1", subentry_type="rule", title="Morning",
+        unique_id="s1",
         data={"level": "weekday", "days": [0], "start_time": "07:00",
               "end_time": "17:00", "action": "charge", "soc_target": 80,
               "pv_sell": "inherit", "label": "Morning", "enabled": True},
     )
     entry = MagicMock(spec=ConfigEntry)
     entry.entry_id = "entry_1"
+    entry.subentries = {"s1": sub}
     coord = MagicMock(spec=BatteryOptimizerCoordinator)
+    coord._entry = entry
     coord.set_rule_enabled = AsyncMock()
 
     sw = RuleEnabledSwitch(coord, entry, sub)
     assert sw.is_on is True
     assert sw.unique_id == "entry_1_s1_enabled"
 
-    asyncio.get_event_loop().run_until_complete(sw.async_turn_off())
+    sw.async_write_ha_state = MagicMock()
+    asyncio.run(sw.async_turn_off())
     coord.set_rule_enabled.assert_awaited_once_with("s1", False)
 
 
@@ -1244,9 +1246,16 @@ def test_forced_sell_options_roundtrip():
         BatteryOptimizerCoordinator,
     )
 
-    hass = make_hass()
-    hass.data = {}
-    flow = BatteryOptimizerOptionsFlow(hass, make_entry())
+    entry = make_entry()
+    entry.data = {}
+    entry.options = {}
+    # Skip __init__: it reports a deprecation through HA's frame helper.
+    flow = object.__new__(BatteryOptimizerOptionsFlow)
+    flow._config_entry = entry
+    flow.handler = entry.entry_id
+    flow.hass = MagicMock()
+    flow.hass.data = {}
+    flow.hass.config_entries.async_get_known_entry.return_value = entry
     user_input = {
         CONF_FORCED_SELL_ENABLED: True,
         CONF_FORCED_SELL_MAX_KWH_PD: 6.0,
@@ -1255,12 +1264,15 @@ def test_forced_sell_options_roundtrip():
     }
     result = asyncio.run(flow.async_step_init(user_input))
     assert result["type"] == "create_entry"
-    assert result["data"] == user_input
+    assert {key: result["data"][key] for key in user_input} == user_input
 
     # Coordinator mapping layer: values land on BatteryConfig...
     coord = object.__new__(BatteryOptimizerCoordinator)
     coord._auto_base_load_value = None
-    coord.config = {**user_input}
+    # config is the merged view of the entry's data and options.
+    coord._entry = MagicMock()
+    coord._entry.data = {}
+    coord._entry.options = {**user_input}
     bc = coord._build_battery_config()
     assert bc.forced_sell_enabled is True
     assert bc.forced_sell_max_kwh_pd == 6.0
@@ -1268,7 +1280,7 @@ def test_forced_sell_options_roundtrip():
     assert bc.forced_sell_min_price == 0.04
 
     # ...and defaults apply when keys are omitted.
-    coord.config = {}
+    coord._entry.options = {}
     bc = coord._build_battery_config()
     assert bc.forced_sell_enabled == DEFAULT_FORCED_SELL_ENABLED
     assert bc.forced_sell_max_kwh_pd == DEFAULT_FORCED_SELL_MAX_KWH_PD

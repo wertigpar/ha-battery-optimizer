@@ -271,6 +271,14 @@ def test_planned_run_captures_snapshot():
     coord._emaldo_control_enabled = False
     coord._pv_strategy_enabled = False
     coord._push_schedule = AsyncMock(return_value=None)
+    coord._manage_manual_selling = AsyncMock()
+    # Push and read-back bookkeeping, reported in the success snapshot.
+    coord._last_push_at = coord._last_push_ok_at = None
+    coord._push_fail_streak = 0
+    coord._enforcement_confirmed_at = coord._enforcement_lost_at = None
+    coord._enforcement_repush_count = 0
+    coord._last_reassert_reason = None
+    coord._entry.subentries = {}
     coord._apply_pv_strategy = AsyncMock()
     coord._compute_activated_time = MagicMock(return_value=None)
     coord._activated_time = None
