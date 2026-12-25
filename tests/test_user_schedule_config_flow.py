@@ -962,6 +962,7 @@ def test_rule_schema_serializes_for_frontend():
     entries = {entry["name"]: entry for entry in out}
     assert set(entries) == {
         "label", "days", "start_time", "end_time", "soc_target", "pv_sell",
+        "enabled",
     }
     days_entry = entries["days"]
     assert days_entry.get("type") is None  # selector-based, not legacy type
@@ -973,7 +974,7 @@ def test_rule_schema_serializes_for_frontend():
     date_out = serialise_schema(date_schema)
     date_entries = {entry["name"]: entry for entry in date_out}
     assert set(date_entries) == {
-        "label", "start_date", "end_date", "start_time", "end_time", "pv_sell",
+        "label", "start_date", "end_date", "start_time", "end_time", "enabled",
     }
     assert "date" in date_entries["start_date"].get("selector", {})
     assert "date" in date_entries["end_date"].get("selector", {})
@@ -982,7 +983,7 @@ def test_rule_schema_serializes_for_frontend():
     default_schema = _rule_schema({}, action="optimizer", level="default")
     default_out = serialise_schema(default_schema)
     assert set(entry["name"] for entry in default_out) == {
-        "label", "start_time", "end_time", "pv_sell",
+        "label", "start_time", "end_time", "enabled",
     }
 
     # and the schema accepts the frontend's day names
@@ -1160,6 +1161,7 @@ def test_rule_enabled_switch_reflects_and_toggles():
     assert sw.is_on is True
     assert sw.unique_id == "entry_1_s1_enabled"
 
+    sw.async_write_ha_state = MagicMock()
     asyncio.run(sw.async_turn_off())
     coord.set_rule_enabled.assert_awaited_once_with("s1", False)
 

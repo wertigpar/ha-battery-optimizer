@@ -34,9 +34,9 @@ def _serialise(defaults):
 def test_fresh_install_schema_serialises():
     fields = {f["name"]: f for f in _serialise(None)}
     assert const.CONF_PRECHARGE_PUBLISH_HOUR in fields
-    assert fields[const.CONF_PRECHARGE_PUBLISH_HOUR]["selector"] == {
-        "number": {"min": 0.0, "max": 23.0, "mode": "box"}
-    }
+    # Newer Home Assistant versions also report the default step.
+    number = fields[const.CONF_PRECHARGE_PUBLISH_HOUR]["selector"]["number"]
+    assert {"min": 0.0, "max": 23.0, "mode": "box"}.items() <= number.items()
     # The #31 options are present with their defaults.
     assert fields[const.CONF_CHEAP_CHARGE_ENABLED]["default"] is False
     assert fields[const.CONF_CHEAP_CHARGE_PRICE_THRESHOLD]["default"] == pytest.approx(
