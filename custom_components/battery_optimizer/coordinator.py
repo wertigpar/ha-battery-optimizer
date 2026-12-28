@@ -208,7 +208,12 @@ from .solar_scale import resolve_solar_scale
 from .solar_regime import default_state as solar_regime_default_state
 from .solar_regime import deserialize as solar_regime_deserialize
 from .solar_regime import update_regime
-from .solar_actual import counter_delta_kwh, normalize_to_kwh, resolve_solar_source
+from .solar_actual import (
+    counter_delta_kwh,
+    normalize_to_kwh,
+    reset_delta_usable,
+    resolve_solar_source,
+)
 from .cost_history import (
     battery_saving,
     local_slot_index,
@@ -2784,7 +2789,9 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         in_delta, in_reset = counter_delta_kwh(in_snap, in_now)
         out_delta, out_reset = counter_delta_kwh(out_snap, out_now)
-        if (in_reset or out_reset) and not accept_reset:
+        if (in_reset and not reset_delta_usable(in_delta, accept_reset)) or (
+            out_reset and not reset_delta_usable(out_delta, accept_reset)
+        ):
             return None
         if not is_ac:
             charge_eff = float(self.config.get(CONF_CHARGE_EFFICIENCY, 0.9)) or 1.0
@@ -2872,8 +2879,11 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # delta always covers the same slot (or None if it cannot).
         battery_kwh = self._battery_slot_kwh(accept_reset=first_slot)
         # A reset in any other slot makes the delta unusable: the part before
-        # the reset cannot be measured.
-        if (import_reset or export_reset) and not first_slot:
+        # the reset cannot be measured. So does a value too large for one
+        # slot, which is a glitching counter and not a midnight restart.
+        if (
+            import_reset and not reset_delta_usable(import_delta, first_slot)
+        ) or (export_reset and not reset_delta_usable(export_delta, first_slot)):
             return
 
         if slot == self._cost_slot_written:

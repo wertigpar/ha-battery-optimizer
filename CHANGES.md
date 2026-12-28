@@ -12,6 +12,10 @@ value after the reset is that slot's energy, for the grid counters and the batte
 alike. A reset in any other slot is still skipped, and so is 23:45-24:00 when a counter has
 already reset before the 00:00 capture.
 
+A value above 15 kWh after the drop (60 kW for the whole quarter hour) is not treated as a
+midnight reset: that is a lifetime counter glitching, and the slot is skipped as before. The
+cap comes from @GeneralTgul's #67, which fixed the same issue.
+
 ## v0.3.39
 
 ### Fix: the first checkpoint after midnight builds the new day's plan (#64)

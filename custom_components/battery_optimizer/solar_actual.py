@@ -56,3 +56,19 @@ def resolve_solar_source(
 
 
 __all__ = ["normalize_to_kwh", "counter_delta_kwh", "resolve_solar_source"]
+
+
+# A 15-minute slot cannot hold more than this (60 kW average). A larger value
+# after a "reset" is a lifetime counter that glitched, not a daily counter
+# that restarted at midnight.
+MAX_SLOT_KWH = 15.0
+
+
+def reset_delta_usable(delta: float, first_slot_of_day: bool) -> bool:
+    """Whether the value a counter holds after a reset is one slot's energy.
+
+    Only in the first slot of the day: a daily counter resets a few seconds
+    after midnight, so what it holds at 00:15 is the energy of 00:00-00:15.
+    A reset in any other slot leaves an unknown part unmeasured.
+    """
+    return first_slot_of_day and delta <= MAX_SLOT_KWH

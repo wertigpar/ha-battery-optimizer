@@ -157,3 +157,14 @@ def test_reset_in_any_other_slot_is_still_skipped():
     _tick(coord, datetime(2026, 12, 14, 10, 30, tzinfo=TZ), 0.2)
 
     assert [r["slot"] for r in coord._cost_history] == [41]
+
+
+def test_implausible_value_after_a_midnight_drop_is_not_recorded():
+    """A lifetime counter that glitches at midnight is not a daily reset."""
+    coord = _coord(datetime(2026, 12, 13, tzinfo=TZ).date())
+    _tick(coord, datetime(2026, 12, 13, 23, 45, tzinfo=TZ), 19000.0)  # seed
+    _tick(coord, datetime(2026, 12, 14, 0, 0, tzinfo=TZ), 19000.5)
+    _tick(coord, datetime(2026, 12, 14, 0, 15, tzinfo=TZ), 150.0)
+    _tick(coord, datetime(2026, 12, 14, 0, 30, tzinfo=TZ), 150.2)
+
+    assert [r["slot"] for r in coord._cost_history] == [95, 1]
