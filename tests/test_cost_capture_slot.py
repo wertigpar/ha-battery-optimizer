@@ -100,6 +100,36 @@ def test_daily_meter_reset_at_midnight_skips_only_that_slot():
     assert [(r["slot"], r["import_kwh"]) for r in coord._cost_history] == [(0, 0.5)]
 
 
+def test_daily_meter_reset_just_after_midnight_keeps_both_slots():
+    """The counter resets at 00:00:04, after the 00:00 tick has read it."""
+    coord = _coord(datetime(2026, 12, 13, tzinfo=TZ).date())
+    _tick(coord, datetime(2026, 12, 13, 23, 45, tzinfo=TZ), 18.9)  # seed
+    _tick(coord, datetime(2026, 12, 14, 0, 0, tzinfo=TZ), 19.0)
+    _tick(coord, datetime(2026, 12, 14, 0, 15, tzinfo=TZ), 0.133)
+    _tick(coord, datetime(2026, 12, 14, 0, 30, tzinfo=TZ), 0.2)
+
+    assert [
+        (r["slot"], round(r["import_kwh"], 3)) for r in coord._cost_history
+    ] == [(95, 0.1), (0, 0.133), (1, 0.067)]
+
+
+def test_reset_in_the_middle_of_the_day_is_still_skipped():
+    coord = _coord(datetime(2026, 12, 14, tzinfo=TZ).date())
+    _tick(coord, datetime(2026, 12, 14, 10, 0, tzinfo=TZ), 19.0)  # seed
+    _tick(coord, datetime(2026, 12, 14, 10, 15, tzinfo=TZ), 0.133)
+
+    assert coord._cost_history == []
+
+
+def test_lifetime_counter_glitch_in_the_first_slot_is_skipped():
+    """A small drop of a lifetime counter is not that slot's energy."""
+    coord = _coord(datetime(2026, 12, 14, tzinfo=TZ).date())
+    _tick(coord, datetime(2026, 12, 14, 0, 0, tzinfo=TZ), 59920.8)  # seed
+    _tick(coord, datetime(2026, 12, 14, 0, 15, tzinfo=TZ), 59920.3)
+
+    assert coord._cost_history == []
+
+
 def test_duplicate_tick_is_not_recorded_twice():
     day = datetime(2026, 12, 14, tzinfo=TZ).date()
     coord = _coord(day)

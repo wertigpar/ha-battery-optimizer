@@ -38,6 +38,27 @@ def counter_delta_kwh(snap: float, current: float) -> tuple[float, bool]:
     return max(current, 0.0), True
 
 
+# A 15-minute slot cannot hold more than this (60 kW); a larger value after a
+# "reset" is a lifetime counter that glitched, not a daily one that restarted.
+_MAX_SLOT_KWH = 15.0
+
+
+def slot_delta_kwh(
+    snap: float, current: float, first_slot_of_day: bool
+) -> float | None:
+    """Counter delta for one 15-minute slot, or None when it is unusable.
+
+    A daily counter often resets a few seconds after midnight, so the 00:00
+    tick still reads yesterday's value and the reset shows up at 00:15. What
+    the counter holds then is the energy of the 00:00-00:15 slot. A reset in
+    any other slot leaves an unknown part unmeasured.
+    """
+    delta, reset = counter_delta_kwh(snap, current)
+    if reset and not (first_slot_of_day and delta <= _MAX_SLOT_KWH):
+        return None
+    return delta
+
+
 def resolve_solar_source(
     configured: bool, snapshot_available: bool, current_available: bool
 ) -> str:
