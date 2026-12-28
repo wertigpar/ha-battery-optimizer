@@ -130,3 +130,30 @@ def test_autumn_dst_tick_books_the_last_summer_slot():
     assert [(r["ts"], r["slot"]) for r in coord._cost_history] == [
         ("2026-10-25T02:45:00+02:00", 11),
     ]
+
+def test_reset_just_after_midnight_still_records_the_first_slot():
+    """#66: the counter resets seconds after 00:00, so the 00:15 tick sees it."""
+    coord = _coord(datetime(2026, 12, 13, tzinfo=TZ).date())
+    _tick(coord, datetime(2026, 12, 13, 23, 45, tzinfo=TZ), 19.0)  # seed
+    # 00:00 still reads yesterday's counter: 23:45-24:00 is a normal slot.
+    _tick(coord, datetime(2026, 12, 14, 0, 0, tzinfo=TZ), 19.012)
+    # 00:15 reads the counter after its reset: that value is slot 0's energy.
+    _tick(coord, datetime(2026, 12, 14, 0, 15, tzinfo=TZ), 0.133)
+    _tick(coord, datetime(2026, 12, 14, 0, 30, tzinfo=TZ), 0.2)
+
+    assert [(r["slot"], round(r["import_kwh"], 4)) for r in coord._cost_history] == [
+        (95, 0.012),
+        (0, 0.133),
+        (1, 0.067),
+    ]
+    assert coord._cost_history[1]["ts"] == "2026-12-14T00:00:00+01:00"
+
+
+def test_reset_in_any_other_slot_is_still_skipped():
+    day = datetime(2026, 12, 14, tzinfo=TZ).date()
+    coord = _coord(day)
+    _tick(coord, datetime(2026, 12, 14, 10, 0, tzinfo=TZ), 19.0)  # seed
+    _tick(coord, datetime(2026, 12, 14, 10, 15, tzinfo=TZ), 0.133)
+    _tick(coord, datetime(2026, 12, 14, 10, 30, tzinfo=TZ), 0.2)
+
+    assert [r["slot"] for r in coord._cost_history] == [41]

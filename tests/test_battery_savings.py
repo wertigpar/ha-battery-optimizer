@@ -177,6 +177,20 @@ def test_battery_counter_reset_leaves_the_slot_out_of_the_savings():
     assert coord._savings["slots"] == 1
 
 
+def test_first_slot_of_the_day_keeps_its_saving_across_the_reset():
+    """#66: both daily counters reset just after midnight."""
+    coord = _coord(config={"charge_efficiency": 0.9, "discharge_efficiency": 0.9})
+    _tick(coord, 0, 0, **{"sensor.imp": 19.0, "sensor.dc_out": 5.0})  # seed
+    _tick(coord, 0, 15, **{"sensor.imp": 0.1, "sensor.dc_out": 1.0})
+
+    rec = coord._cost_history[0]
+    assert rec["slot"] == 0
+    assert rec["import_kwh"] == pytest.approx(0.1)
+    assert rec["battery_out_kwh"] == pytest.approx(0.9)
+    assert rec["saving"] == pytest.approx(1.8)
+    assert coord._savings["slots"] == 1
+
+
 def test_no_battery_counters_keeps_the_old_record():
     coord = _coord()
     coord._resolve_emaldo_entity = lambda key: None

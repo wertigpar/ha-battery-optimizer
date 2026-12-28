@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+### Fix: the first slot of the day is recorded in the cost history and Battery Savings (#66)
+
+A daily energy counter resets a few seconds after midnight, so the 00:15 capture saw the
+counter drop and skipped the slot, as it does for any reset. 00:00-00:15 was therefore
+missing from the cost history every day, and its battery saving was never added to
+*Battery Savings*. For the first slot of the day the reset is now expected: the counter's
+value after the reset is that slot's energy, for the grid counters and the battery counters
+alike. A reset in any other slot is still skipped, and so is 23:45-24:00 when a counter has
+already reset before the 00:00 capture.
+
 ## v0.3.39
 
 ### Fix: the first checkpoint after midnight builds the new day's plan (#64)

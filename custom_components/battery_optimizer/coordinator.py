@@ -2758,12 +2758,18 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             False,
         )
 
-    def _battery_slot_kwh(self) -> tuple[float, float] | None:
+    def _battery_slot_kwh(
+        self, accept_reset: bool = False
+    ) -> tuple[float, float] | None:
         """AC energy into and out of the battery since the last capture.
 
         None when a counter is missing, unreadable or just seeded, or when a
         daily counter reset inside the slot (the slot is then left out of the
         savings rather than guessed).
+
+        ``accept_reset`` is for the first slot of the day: a daily counter
+        resets just after midnight, so its value after the reset is that
+        slot's energy (#66).
         """
         in_sensor, out_sensor, is_ac = self._effective_battery_sensors()
         if not in_sensor or not out_sensor:
@@ -2778,7 +2784,7 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         in_delta, in_reset = counter_delta_kwh(in_snap, in_now)
         out_delta, out_reset = counter_delta_kwh(out_snap, out_now)
-        if in_reset or out_reset:
+        if (in_reset or out_reset) and not accept_reset:
             return None
         if not is_ac:
             charge_eff = float(self.config.get(CONF_CHARGE_EFFICIENCY, 0.9)) or 1.0
@@ -2824,9 +2830,8 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             now.astimezone(timezone.utc) - timedelta(minutes=15)
         ).astimezone(now.tzinfo)
         # New local day: slot indices restart at 0, so forget the dedupe key.
-        # The counter snapshots are kept (counter_delta_kwh already handles a
-        # daily meter that resets at midnight), so the first slot of the day
-        # is recorded instead of being spent on re-seeding.
+        # The counter snapshots are kept, so the first slot of the day is
+        # recorded instead of being spent on re-seeding.
         slot_day = slot_start.date()
         if slot_day != self._cost_day:
             self._cost_day = slot_day
@@ -2857,14 +2862,20 @@ class BatteryOptimizerCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         )
         self._cost_import_snap = import_kwh
         self._cost_export_snap = export_kwh
+        slot = local_slot_index(slot_start)
+        # A daily counter resets a few seconds after midnight, so the 00:15
+        # tick sees the drop. The value after the reset is then the energy of
+        # 00:00-00:15 (counter_delta_kwh returns it), short only of those few
+        # seconds: record it rather than lose the first slot every day (#66).
+        first_slot = slot == 0
         # Battery counters move in step with the grid counters, so their
         # delta always covers the same slot (or None if it cannot).
-        battery_kwh = self._battery_slot_kwh()
-        # A counter reset mid-day (daily meter) makes the delta unusable.
-        if import_reset or export_reset:
+        battery_kwh = self._battery_slot_kwh(accept_reset=first_slot)
+        # A reset in any other slot makes the delta unusable: the part before
+        # the reset cannot be measured.
+        if (import_reset or export_reset) and not first_slot:
             return
 
-        slot = local_slot_index(slot_start)
         if slot == self._cost_slot_written:
             # Already recorded this 15-min slot (e.g. a duplicate tick or a
             # restart within the same slot). Never double-write — a second
