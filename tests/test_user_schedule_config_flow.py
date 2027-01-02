@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import MagicMock
 
+import pytest
+
 from homeassistant.config_entries import ConfigEntry, ConfigSubentry
 from homeassistant.core import HomeAssistant
 
@@ -721,8 +723,10 @@ def test_ensure_default_rule_migrates_old_title():
 
 
 def _device_mock(bound_subentries):
-    """Build a DeviceEntry-like mock with a config_entries_subentries dict."""
-    dev = MagicMock()
+    """Build a legacy (pre-2026.8) DeviceEntry-like mock."""
+    # spec keeps the mock from inventing ``config_subentry_id``, which only
+    # the single-owner device registry has.
+    dev = MagicMock(spec=["id", "config_entries_subentries"])
     dev.id = "device_1"
     dev.config_entries_subentries = bound_subentries
     return dev
@@ -1087,6 +1091,42 @@ def test_rule_schema_has_enabled_checkbox():
 
     schema = _rule_schema({}, action="charge")
     assert "enabled" in schema.schema
+
+
+@pytest.mark.parametrize("bound_to", [None, "s_rule", "s_dev"])
+def test_ensure_device_subentry_single_owner_registry(bound_to):
+    """On 2026.8+ the device is moved with ``new_config_subentry_id`` only.
+
+    ``config_entries_subentries`` and the add_/remove_config_* arguments are
+    deprecated there, so neither may be used.
+    """
+    from unittest.mock import patch
+
+    import homeassistant.helpers.device_registry as dr
+
+    from custom_components.battery_optimizer import _ensure_device_subentry
+    from custom_components.battery_optimizer.const import SUBENTRY_TYPE_DEVICE
+
+    entry = make_entry()
+    device_sub = MagicMock(subentry_id="s_dev", subentry_type=SUBENTRY_TYPE_DEVICE)
+    entry.subentries = {"s_dev": device_sub}
+    hass = make_hass()
+
+    device = MagicMock(spec=["id", "config_subentry_id"])
+    device.id = "device_1"
+    device.config_subentry_id = bound_to
+    dev_reg = MagicMock()
+    dev_reg.async_get_or_create.return_value = device
+
+    with patch.object(dr, "async_get", return_value=dev_reg, create=True):
+        asyncio.run(_ensure_device_subentry(hass, entry, MagicMock()))
+
+    if bound_to == "s_dev":
+        dev_reg.async_update_device.assert_not_called()
+    else:
+        dev_reg.async_update_device.assert_called_once_with(
+            "device_1", new_config_subentry_id="s_dev"
+        )
 
 
 def test_set_rule_enabled_updates_subentry_and_reruns():

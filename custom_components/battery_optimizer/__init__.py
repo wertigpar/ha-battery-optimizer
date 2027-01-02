@@ -195,6 +195,16 @@ async def _ensure_device_subentry(
     # is the supported way to move a device between subentries — passing
     # config_subentry_id to async_get_or_create on an existing device
     # triggers a deprecation warning (breaks 2027.8) and can orphan entities.
+    if hasattr(device, "config_subentry_id"):
+        # Single-owner device registry (2026.8+): a device has exactly one
+        # subentry and is moved with new_config_subentry_id.  The multi-entry
+        # attribute and add_/remove_config_* arguments are deprecated there.
+        if device.config_subentry_id != device_sub.subentry_id:
+            dev_reg.async_update_device(
+                device.id,
+                new_config_subentry_id=device_sub.subentry_id,
+            )
+        return
     bound = device.config_entries_subentries.get(entry.entry_id, set())
     if bound == {device_sub.subentry_id}:
         return
@@ -202,8 +212,7 @@ async def _ensure_device_subentry(
     # add_config_subentry_id and remove_config_subentry_id for the same
     # config entry rebuilds the subentry set from the pre-add snapshot and
     # ends up DELETING the device; two separate calls leave exactly
-    # {device_sub} on both the legacy (2026.2.x) and single-owner (2026.8+)
-    # device registries.
+    # {device_sub} on the legacy (pre-2026.8) multi-entry device registry.
     dev_reg.async_update_device(
         device.id,
         add_config_entry_id=entry.entry_id,
